@@ -1,0 +1,13 @@
+[package]
+name = "probe-cm"
+version = "0.0.0"
+edition = "2021"
+[lib]
+crate-type = ["cdylib", "rlib"]
+[dependencies]
+solana-client-wasm = { path = "../../../wasm/solana-client" }
+solana-sdk = "*"
+mpl-candy-machine-core = { version = "1.0.3", features = ["no-entrypoint"] }
+mpl-candy-guard = { version = "1.1.0", features = ["no-entrypoint"] }
+mpl-token-metadata = { version = "1.9.0", features = ["no-entrypoint"] }
+wasm-bindgen = "=0.2.92"

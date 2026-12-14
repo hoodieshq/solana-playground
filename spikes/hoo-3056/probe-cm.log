@@ -1,0 +1,15 @@
+    Updating crates.io index
+error: failed to select a version for `solana-frozen-abi`.
+    ... required by package `solana-sdk v1.18.0`
+    ... which satisfies dependency `solana-sdk = "~1.18"` of package `solana-client-wasm v1.18.0 (~/git/hoodies/sp-hoo-3056/wasm/solana-client)`
+    ... which satisfies path dependency `solana-client-wasm` (locked to 1.18.0) of package `probe-cm v0.0.0 (<scratch>)`
+versions that meet the requirements `=1.18.0` are: 1.18.0
+
+all possible versions conflict with previously selected packages.
+
+  previously selected package `solana-frozen-abi v1.14.14`
+    ... which satisfies dependency `solana-frozen-abi = "=1.14.14"` of package `solana-program v1.14.14`
+    ... which satisfies dependency `solana-program = "~1.14.14"` of package `mpl-candy-guard v1.1.0`
+    ... which satisfies dependency `mpl-candy-guard = "^1.1.0"` of package `probe-cm v0.0.0 (<scratch>)`
+
+failed to select a version for `solana-frozen-abi` which could resolve this conflict
