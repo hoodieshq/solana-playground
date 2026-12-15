@@ -14,6 +14,8 @@ answer covers both (HOO-3103).
   the visitor's consent reads `allowed`; a decline, the Settings switch turned
   off, or a decline in another tab stops it at once without sending the
   pending segment. A build without a Sentry DSN records nothing, as today.
+- The toast for an Allow the browser could not store says analytics and
+  session replay stay off.
 - Replays mask all text and inputs and block media (Sentry's defaults, kept on
   explicitly). No network request or response bodies or headers are recorded.
 - Sampling: 10% of consenting sessions are recorded whole; the rest keep a
@@ -28,8 +30,8 @@ answer covers both (HOO-3103).
 - Settings row: label "Analytics and session replay", help "Send usage events
   to Google Analytics and masked session replays to Sentry." The switch's
   aria-label stays "Analytics".
-- The banner shows when either a GA4 measurement id or a Sentry DSN is set
-  (today: only with a measurement id).
+- The banner shows when a GA4 measurement id is set, or a Sentry DSN in a
+  build that carries Sentry (today: only with a measurement id).
 - Telemetry: `widgets/observability` keeps `obs_analytics_consent_set`
   unchanged; it now records the one choice that covers both. No event is
   added, renamed or removed. No funnel step's code is touched.
@@ -59,8 +61,9 @@ contradict.
 - `client-v2/src/widgets/settings-page/model/sections.ts` (row copy).
 - e2e: `analytics-choice.ts` key, `analytics-consent.e2e.spec.ts` copy.
 - `docs/assistant-context.md` privacy paragraph.
-- Bundle: the replay integration adds roughly 50 KB gzipped to builds that
-  carry Sentry; builds without Sentry are unchanged.
+- Bundle: the replay integration adds tens of KB to builds that carry Sentry
+  ; CI's bundle snapshot builds without Sentry, so `bench/BUNDLE.md` does not
+  move.
 - Out of scope: Sentry error reports and traces stay outside consent (they
   are scrubbed and are legitimate interest); separate switches for analytics
   and replay; replay in `api/` functions; canvas recording; any change to

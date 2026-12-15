@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 
 import { LoggerErrorBoundary } from "@/shared/lib/logger";
+import { reporter } from "@/shared/lib/reporter";
 import { GoogleAnalytics } from "@/shared/lib/telemetry";
 
 import type { ObservabilityConfig } from "../model/init";
@@ -37,8 +38,10 @@ export const Observability = ({
     <LoggerErrorBoundary fallback={fallback} staleFallback={staleFallback}>
       <GoogleAnalytics measurementId={googleAnalytics.measurementId} />
       {children}
-      {/* Either vendor alone has something to ask about (`session-replay`) */}
-      {(googleAnalytics.measurementId || sentry.dsn) && <ConsentBanner />}
+      {/* Either vendor alone has something to ask about (`session-replay`); a build without the reporter records no replay */}
+      {(googleAnalytics.measurementId || (sentry.dsn && reporter.carried)) && (
+        <ConsentBanner />
+      )}
     </LoggerErrorBoundary>
   );
 };

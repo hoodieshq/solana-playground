@@ -1,6 +1,6 @@
 # Tasks
 
-One PR (HOO-3103). Plan: [plans/1-replay-consent.md](plans/1-replay-consent.md). Task 1.2 depends on 1.1; 2.1 depends on 1.1 and 1.2;
+One PR (HOO-3103). Plan: [plans/1-replay-consent.md](plans/1-replay-consent.md). Task 1.2 follows 1.1 in order only; 2.1 depends on 1.1 and 1.2;
 2.2 may run beside 2.1.
 
 ## 1. Store and reporter
@@ -13,8 +13,7 @@ One PR (HOO-3103). Plan: [plans/1-replay-consent.md](plans/1-replay-consent.md).
       cases (legacy allowed reads unanswered, legacy declined reads declined, a
       write removes the legacy key, another tab's write to either key is heard) and
       the existing ones, under `yarn test-unit`.
-- [x] 1.2 Replay switch on the reporter (HOO-3103, depends on 1.1 for nothing
-      but order). `Reporter.startReplay` and `stopReplay`, its Sentry implementation (add on first
+- [x] 1.2 Replay switch on the reporter (HOO-3103, after 1.1, in order only). `Reporter.startReplay` and `stopReplay`, its Sentry implementation (add on first
       allow, `stop({ flush: false })` on decline, hand-sampled restart) and its
       no-op in `sentry-off.ts`; `sentryOptions` sets the two replay rates. Verified
       by `sentry-replay.integration.test.ts`: no replay before `startReplay()`,
@@ -35,4 +34,5 @@ One PR (HOO-3103). Plan: [plans/1-replay-consent.md](plans/1-replay-consent.md).
       privacy paragraph then `yarn sync-assistant-context`. No telemetry event
       changes (`obs_analytics_consent_set` keeps its name and parameters). Verified
       by `ConsentBanner.test.tsx` and `analytics-consent.e2e.spec.ts` asserting
-      the new line, and a new e2e case that a legacy `allowed` shows the banner.
+      the new line, and `e2e/session-replay.e2e.spec.ts` for a legacy `allowed`
+      (banner shows), a legacy `declined` (no banner) and the new line.

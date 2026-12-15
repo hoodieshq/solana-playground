@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { StrictMode } from "react";
 
 import { resetLogger } from "@/shared/lib/logger";
+import { reporter } from "@/shared/lib/reporter";
 import { resetTelemetry, writeConsent } from "@/shared/lib/telemetry";
 
 import { resetObservability } from "../model/init";
@@ -174,5 +175,31 @@ describe("session-replay: A build with a DSN and no measurement id", () => {
     expect(
       screen.getByRole("region", { name: "Analytics consent" })
     ).toBeTruthy();
+  });
+});
+
+describe("session-replay: A visitor who allows", () => {
+  it("should start replay at start-up for a choice stored on an earlier visit, after the reporter is initialised", () => {
+    writeConsent("allowed");
+    const start = vi.spyOn(reporter, "startReplay");
+
+    renderObservability(<p>app</p>);
+
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(Sentry.init).mock.invocationCallOrder[0]).toBeLessThan(
+      start.mock.invocationCallOrder[0]
+    );
+    start.mockRestore();
+  });
+
+  it("should stop replay when the visitor declines on the banner", async () => {
+    const stop = vi.spyOn(reporter, "stopReplay");
+    renderObservability(<p>app</p>);
+    stop.mockClear();
+
+    screen.getByRole("button", { name: "Decline" }).click();
+
+    expect(stop).toHaveBeenCalledTimes(1);
+    stop.mockRestore();
   });
 });

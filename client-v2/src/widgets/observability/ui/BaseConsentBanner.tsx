@@ -8,9 +8,9 @@ interface BaseConsentBannerProps {
 
 /**
  * The question Playground asks a visitor once, at the foot of the window
- * (`analytics-consent`, `session-replay`): one answer covers both. It only draws: the choice is stored and tracked by
- * `ConsentBanner`. Its look follows the theme tokens; "Privacy policy" opens
- * in a new tab.
+ * (`analytics-consent`, `session-replay`): one answer covers both. It only
+ * draws: the choice is stored and tracked by `ConsentBanner`. Its look follows
+ * the theme tokens; "Privacy policy" opens in a new tab.
  */
 export const BaseConsentBanner = ({
   onDecline,

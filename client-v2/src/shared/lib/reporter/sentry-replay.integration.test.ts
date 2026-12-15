@@ -1,5 +1,8 @@
 // Runs the real SDK. Sentry allows one replay integration per page, so every
-// test re-imports the SDK and the reporter after `vi.resetModules()`
+// test re-imports the SDK and the reporter after `vi.resetModules()`.
+// TODO(HOO-3103): these pin the integration's lifecycle, not the wire; a case with
+// a recording transport that sees a replay envelope after Allow and an error, and
+// none after a decline, needs rrweb recording under jsdom, which is not set up here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const DSN = "https://key@o0.ingest.sentry.io/0";
@@ -11,6 +14,7 @@ type ReporterModule = typeof import("./sentry");
 interface ReplayLike {
   start: () => void;
   startBuffering: () => void;
+  getRecordingMode: () => "session" | "buffer" | undefined;
   stop: (options?: { flush?: boolean }) => Promise<void>;
   _initialOptions: Record<string, unknown>;
 }
@@ -72,9 +76,13 @@ describe("session-replay", () => {
       reporter.init({ dsn: DSN, tracesSampleRate: 0 });
       reporter.startReplay();
       const first = requireReplay();
+      const start = vi.spyOn(first, "start");
+      const buffer = vi.spyOn(first, "startBuffering");
       reporter.startReplay();
 
       expect(replayOf()).toBe(first);
+      expect(start).not.toHaveBeenCalled();
+      expect(buffer).not.toHaveBeenCalled();
     });
   });
 
@@ -108,32 +116,91 @@ describe("session-replay", () => {
       expect(stop).toHaveBeenCalledTimes(1);
     });
 
-    it("should record a whole session again when the sample falls in", () => {
+    it("should record a whole session again for a replay that recorded one", async () => {
       reporter.init({ dsn: DSN, tracesSampleRate: 0 });
       reporter.startReplay();
       const replay = requireReplay();
+      vi.spyOn(replay, "getRecordingMode").mockReturnValue("session");
       reporter.stopReplay();
       const start = vi.spyOn(replay, "start").mockImplementation(() => {});
-      vi.spyOn(Math, "random").mockReturnValue(0.05);
 
       reporter.startReplay();
 
-      expect(start).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
     });
 
-    it("should buffer for errors again when the sample falls out", () => {
+    it("should buffer for errors again for a replay that buffered", async () => {
       reporter.init({ dsn: DSN, tracesSampleRate: 0 });
       reporter.startReplay();
       const replay = requireReplay();
+      vi.spyOn(replay, "getRecordingMode").mockReturnValue("buffer");
       reporter.stopReplay();
       const buffer = vi
         .spyOn(replay, "startBuffering")
         .mockImplementation(() => {});
-      vi.spyOn(Math, "random").mockReturnValue(0.5);
 
       reporter.startReplay();
 
-      expect(buffer).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(buffer).toHaveBeenCalledTimes(1));
+    });
+
+    it("should draw the sample for a replay that had not recorded yet", async () => {
+      reporter.init({ dsn: DSN, tracesSampleRate: 0 });
+      reporter.startReplay();
+      const replay = requireReplay();
+      vi.spyOn(replay, "getRecordingMode").mockReturnValue(undefined);
+      vi.spyOn(Math, "random").mockReturnValue(0.05);
+      reporter.stopReplay();
+      const start = vi.spyOn(replay, "start").mockImplementation(() => {});
+
+      reporter.startReplay();
+
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    });
+
+    it("should start nothing when a decline follows an Allow before the last stop finished", async () => {
+      reporter.init({ dsn: DSN, tracesSampleRate: 0 });
+      reporter.startReplay();
+      const replay = requireReplay();
+      let finishStop = () => {};
+      vi.spyOn(replay, "stop").mockReturnValue(
+        new Promise<void>((resolve) => (finishStop = resolve))
+      );
+      const start = vi.spyOn(replay, "start").mockImplementation(() => {});
+      const buffer = vi
+        .spyOn(replay, "startBuffering")
+        .mockImplementation(() => {});
+
+      reporter.stopReplay();
+      reporter.startReplay();
+      reporter.stopReplay();
+      finishStop();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(start).not.toHaveBeenCalled();
+      expect(buffer).not.toHaveBeenCalled();
+    });
+
+    it("should restart only after the last stop finished", async () => {
+      reporter.init({ dsn: DSN, tracesSampleRate: 0 });
+      reporter.startReplay();
+      const replay = requireReplay();
+      vi.spyOn(replay, "getRecordingMode").mockReturnValue("buffer");
+      let finishStop = () => {};
+      vi.spyOn(replay, "stop").mockReturnValue(
+        new Promise<void>((resolve) => (finishStop = resolve))
+      );
+      const buffer = vi
+        .spyOn(replay, "startBuffering")
+        .mockImplementation(() => {});
+
+      reporter.stopReplay();
+      reporter.startReplay();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(buffer).not.toHaveBeenCalled();
+      finishStop();
+
+      await vi.waitFor(() => expect(buffer).toHaveBeenCalledTimes(1));
     });
   });
 

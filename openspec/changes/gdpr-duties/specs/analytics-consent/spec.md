@@ -35,7 +35,7 @@ When storage refuses a Decline, the choice SHALL read `declined` until the page
 reloads, so a withdrawal stops sending at once, and the visitor SHALL be told
 "Couldn't save your choice; it applies until you reload." When storage refuses
 an Allow, the choice SHALL keep reading what it read before, GA4 SHALL NOT load,
-and the visitor SHALL be told "Couldn't save your choice, so analytics stays off."
+and the visitor SHALL be told "Couldn't save your choice, so analytics and session replay stay off."
 
 #### Scenario: A Decline storage refuses (manual)
 
@@ -81,7 +81,8 @@ sent.
 
 ### Requirement: A banner asks once
 
-While the choice is `unanswered` in a build with a measurement id, a banner (`role` "region", `aria-label`
+While the choice is `unanswered` in a build with a measurement id or a
+Sentry DSN (the `replay-consent` change), a banner (`role` "region", `aria-label`
 "Analytics consent") SHALL show at the foot of the window with the line
 "Playground uses Google Analytics to see which features people use, and
 Sentry session replay to see what led to an error. Replays hide all text and

@@ -186,14 +186,23 @@ const sendFeedback = async ({ message, name, source, tags }: Feedback) => {
 
 type Replay = ReturnType<typeof Sentry.replayIntegration>;
 
-/**
- * The page's replay integration, made on the first Allow: Sentry allows one
- * per page, and making it in `init` would record before the visitor answered
- */
-let replay: Replay | undefined;
+type RecordingMode = "session" | "buffer";
 
-/** Whether `replay` records now, in either of its modes */
-let isRecording = false;
+/**
+ * Where the page's one replay integration is: Sentry allows one per page, and
+ * making it in `init` would record before the visitor answered. A stopped
+ * replay keeps the mode it recorded in, so a decline and a new Allow do not
+ * draw the session sample again.
+ */
+type ReplayState =
+  | { kind: "idle" }
+  | { kind: "recording"; replay: Replay }
+  | { kind: "stopped"; replay: Replay; mode: RecordingMode };
+
+let replayState: ReplayState = { kind: "idle" };
+
+/** The last stop: a restart waits for it, so a stop finishing late never ends the new recording */
+let stopping: Promise<void> = Promise.resolve();
 
 /** Masks everything a person reads or types, and records no request or response detail */
 const replayFor = () =>
@@ -205,34 +214,63 @@ const replayFor = () =>
     networkCaptureBodies: false,
   });
 
+/** Sentry's own draw, made here for a replay that has not recorded yet */
+const drawMode = (): RecordingMode =>
+  Math.random() < REPLAYS_SESSION_SAMPLE_RATE ? "session" : "buffer";
+
 /**
- * Sentry samples a session only when the integration is set up, so a replay
- * restarted after a decline is sampled here, at the client's own rate
+ * Reports a replay that failed to start or stop. The logger cannot be used
+ * here, since it imports this module; the tag groups it as the logger would
  */
-const restart = (stopped: Replay) => {
-  if (Math.random() < REPLAYS_SESSION_SAMPLE_RATE) stopped.start();
-  else stopped.startBuffering();
+const reportReplayFailureFor = (step: string) => (error: unknown) =>
+  Sentry.withScope((scope) => {
+    scope.setTag("ns", "reporter:replay");
+    scope.setExtra("step", step);
+    Sentry.captureException(error);
+  });
+
+const restart = (replay: Replay, mode: RecordingMode) => {
+  replayState = { kind: "recording", replay };
+  stopping
+    .then(() => {
+      // A decline that came while the last stop finished wins
+      if (replayState.kind !== "recording") return;
+      if (mode === "session") replay.start();
+      else replay.startBuffering();
+    })
+    .catch(reportReplayFailureFor("start"));
 };
 
 const startReplay = () => {
   // No client: no DSN, or `init` has not run, so there is nothing to record for
-  if (!Sentry.getClient() || isRecording) return;
-  isRecording = true;
-  if (replay) {
-    restart(replay);
+  if (!Sentry.getClient()) return;
+  if (replayState.kind === "recording") return;
+  if (replayState.kind === "stopped") {
+    restart(replayState.replay, replayState.mode);
     return;
   }
-  replay = replayFor();
-  Sentry.addIntegration(replay);
+  try {
+    const replay = replayFor();
+    // Sentry draws the session sample as it sets the integration up
+    Sentry.addIntegration(replay);
+    replayState = { kind: "recording", replay };
+  } catch (error) {
+    reportReplayFailureFor("add")(error);
+  }
 };
 
 const stopReplay = () => {
-  if (!replay || !isRecording) return;
-  isRecording = false;
-  // `flush: false`: the segment not yet sent stays in the page, since consent is gone
-  replay.stop({ flush: false }).catch((error: unknown) => {
-    Sentry.captureException(error);
-  });
+  if (replayState.kind !== "recording") return;
+  const { replay } = replayState;
+  replayState = {
+    kind: "stopped",
+    replay,
+    mode: replay.getRecordingMode() ?? drawMode(),
+  };
+  // `flush: false`: the segment not yet sent is dropped, since consent is gone
+  stopping = replay
+    .stop({ flush: false })
+    .catch(reportReplayFailureFor("stop"));
 };
 
 export const reporter: Reporter = {

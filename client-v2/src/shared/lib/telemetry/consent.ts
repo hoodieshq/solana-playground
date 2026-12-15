@@ -15,7 +15,9 @@ const STORAGE_KEY = "telemetry-consent";
 /**
  * Where the choice lived while the banner named Google Analytics alone. Its
  * decline still holds; its Allow did not cover session replay, so it reads
- * `unanswered` and the banner asks again (`session-replay`).
+ * `unanswered` and the banner asks again (`session-replay`). A store here
+ * drops it, so one found next to the current key was written later, by a tab
+ * opened before this release.
  */
 const LEGACY_KEY = "analytics-consent";
 
@@ -36,15 +38,10 @@ const isConsent = (value: unknown): value is Consent =>
  */
 let unsaved: "declined" | undefined;
 
-/** A choice stored under {@link LEGACY_KEY}: only its decline carries over */
-const readLegacyConsent = (): Consent =>
-  window.localStorage.getItem(LEGACY_KEY) === "declined"
-    ? "declined"
-    : "unanswered";
-
 /**
- * The visitor's choice: a decline this page could not store, else the stored
- * one, else what {@link readLegacyConsent} keeps of an older one. A missing or
+ * The visitor's choice: a decline this page could not store, else a decline
+ * under {@link LEGACY_KEY} (a withdrawal wins over an Allow it may postdate),
+ * else the stored choice, else `unanswered`. A missing or
  * unreadable value, a value that is none of the three, and storage that
  * throws (blocked cookies, private windows) all read as `unanswered`, so the
  * page never loads GA4 or records a replay on a guess.
@@ -52,13 +49,31 @@ const readLegacyConsent = (): Consent =>
 export const readConsent = (): Consent => {
   if (unsaved) return unsaved;
   try {
+    if (window.localStorage.getItem(LEGACY_KEY) === "declined") {
+      return "declined";
+    }
     const value = window.localStorage.getItem(STORAGE_KEY);
-    return isConsent(value) ? value : readLegacyConsent();
+    return isConsent(value) ? value : "unanswered";
   } catch (error) {
     log.debug("localStorage is unreadable; the choice reads as unanswered", {
       context: { error: String(error) },
     });
     return "unanswered";
+  }
+};
+
+/**
+ * Removes {@link LEGACY_KEY} once the choice is stored under the current key.
+ * Its own step: the choice is stored whether or not this succeeds, and a
+ * legacy decline left behind only keeps reading `declined`.
+ */
+const dropLegacyConsent = () => {
+  try {
+    window.localStorage.removeItem(LEGACY_KEY);
+  } catch (error) {
+    log.debug("the legacy choice could not be removed", {
+      context: { error: String(error) },
+    });
   }
 };
 
@@ -77,7 +92,6 @@ export const writeConsent = (choice: ConsentChoice): boolean => {
   let isSaved: boolean;
   try {
     window.localStorage.setItem(STORAGE_KEY, choice);
-    window.localStorage.removeItem(LEGACY_KEY);
     unsaved = undefined;
     isSaved = true;
   } catch (error) {
@@ -87,6 +101,7 @@ export const writeConsent = (choice: ConsentChoice): boolean => {
     if (choice === "declined") unsaved = choice;
     isSaved = false;
   }
+  if (isSaved) dropLegacyConsent();
   const now = readConsent();
   listeners.forEach((listener) => listener(now));
   return isSaved;
@@ -247,10 +262,25 @@ if (import.meta.vitest) {
       expect(readConsent()).toBe("declined");
     });
 
-    it("should prefer the current key over the legacy one", () => {
-      window.localStorage.setItem(LEGACY_KEY, "declined");
+    it("should prefer the current key over a legacy Allow", () => {
+      window.localStorage.setItem(LEGACY_KEY, "allowed");
+      window.localStorage.setItem(STORAGE_KEY, "declined");
+      expect(readConsent()).toBe("declined");
+    });
+
+    it("should let a decline an older tab wrote under the legacy key win over a current Allow", () => {
       window.localStorage.setItem(STORAGE_KEY, "allowed");
-      expect(readConsent()).toBe("allowed");
+      window.localStorage.setItem(LEGACY_KEY, "declined");
+      expect(readConsent()).toBe("declined");
+    });
+
+    it("should say a choice was saved when only the legacy key could not be removed", () => {
+      vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+
+      expect(writeConsent("allowed")).toBe(true);
+      expect(window.localStorage.getItem(STORAGE_KEY)).toBe("allowed");
     });
 
     it("should drop the legacy key once a choice is stored", () => {

@@ -188,7 +188,7 @@ describe("a choice storage refuses", () => {
     expect(banner()).not.toBeNull();
     expect(toast).toHaveBeenCalledTimes(1);
     expect(toastText()).toBe(
-      "Couldn't save your choice, so analytics stays off."
+      "Couldn't save your choice, so analytics and session replay stay off."
     );
   });
 
@@ -205,7 +205,7 @@ describe("a choice storage refuses", () => {
         .getAttribute("aria-checked")
     ).toBe("false");
     expect(toastText()).toBe(
-      "Couldn't save your choice, so analytics stays off."
+      "Couldn't save your choice, so analytics and session replay stay off."
     );
   });
 

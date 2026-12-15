@@ -37,6 +37,9 @@ const log = createLogger("observability:init");
 
 let initialised = false;
 
+/** Ends `followConsentWith`; only the test seam calls it, since the page follows the choice for its whole life */
+let unfollowConsent: (() => void) | undefined;
+
 /** Names each vendor left off for want of an id, so a misconfigured deploy shows in the console */
 const warnAboutMissingIds = ({
   sentry,
@@ -73,14 +76,22 @@ const parseTracesSampleRate = (value: string | undefined) => {
 /**
  * Keeps session replay in step with the visitor's one analytics and replay
  * choice: now, on every later choice in this tab, and on one made in another
- * tab (`session-replay`). Returns the unsubscribe; the page never calls it.
+ * tab (`session-replay`). Returns the unsubscribe.
  */
 const followConsentWith = (
   target: Pick<Reporter, "startReplay" | "stopReplay">
 ) => {
   const follow = (choice: Consent) => {
-    if (choice === "allowed") target.startReplay();
-    else target.stopReplay();
+    // Replay is optional: a throw here must not stop the page's start-up or the consent store's other listeners
+    try {
+      if (choice === "allowed") target.startReplay();
+      else target.stopReplay();
+    } catch (error) {
+      log.error(error, {
+        report: true,
+        context: { choice, step: "session replay did not follow the choice" },
+      });
+    }
   };
   follow(readConsent());
   return subscribeToConsent(follow);
@@ -107,18 +118,20 @@ export const initObservability = ({
     ],
   });
   warnAboutMissingIds({ sentry, googleAnalytics });
-  // After `initLogger`, which initialises the reporter when a DSN is set
-  followConsentWith(reporter);
   installGlobalHandlers();
   initTelemetry({
     providers: [ga4Provider(googleAnalytics), logProvider()],
   });
+  // After `initLogger`, which initialises the reporter when a DSN is set
+  unfollowConsent = followConsentWith(reporter);
   observabilityTelemetry.track("obs_initialised", {});
 };
 
 /** Test seam: allow the next `initObservability` to run */
 export const resetObservability = () => {
   initialised = false;
+  unfollowConsent?.();
+  unfollowConsent = undefined;
 };
 
 if (import.meta.vitest) {
@@ -170,6 +183,25 @@ if (import.meta.vitest) {
 
         expect(target.startReplay).toHaveBeenCalledTimes(1);
       });
+    });
+
+    it("should report a replay that throws and keep following the choice", () => {
+      const error = vi.spyOn(log, "error").mockImplementation(() => {});
+      const target = fakeTarget();
+      target.startReplay.mockImplementation(() => {
+        throw new Error("no MutationObserver");
+      });
+      const unsubscribe = followConsentWith(target);
+
+      writeConsent("allowed");
+      writeConsent("declined");
+      unsubscribe();
+
+      expect(error).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "no MutationObserver" }),
+        expect.objectContaining({ report: true })
+      );
+      expect(target.stopReplay).toHaveBeenCalled();
     });
 
     describe("session-replay: A decline in another tab", () => {

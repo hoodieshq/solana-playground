@@ -50,7 +50,12 @@ again without a reload.
 Pinned by `client-v2/src/shared/lib/reporter/sentry-replay.integration.test.ts` and the in-source block of `client-v2/src/widgets/observability/model/init.ts`, under `yarn test-unit`.
 
 - **WHEN** a visitor who allowed turns the Settings switch off
-- **THEN** replay stops without sending its pending segment, and turning the switch on again restarts it at the session sample rate
+- **THEN** replay stops without sending its pending segment, and turning the switch on again restarts it in the mode it recorded in
+
+#### Scenario: Allow and decline in quick succession (manual)
+Pinned by `client-v2/src/shared/lib/reporter/sentry-replay.integration.test.ts`, under `yarn test-unit`.
+- **WHEN** a visitor declines, allows and declines again before the first stop finished
+- **THEN** no recording starts, and a restart waits until the last stop finished
 
 #### Scenario: A decline in another tab (manual)
 
@@ -74,7 +79,9 @@ Pinned by `client-v2/src/shared/lib/reporter/sentry-replay.integration.test.ts`,
 ### Requirement: Replay is sampled
 
 Of the sessions that may record, 10% SHALL be recorded whole. The others SHALL
-keep only a rolling buffer, sent when an error is reported in that session.
+keep only a rolling buffer, sent when an error is reported in that session. A
+replay stopped by a decline and allowed again SHALL record in the mode it was
+in, so turning the switch off and on does not draw the sample again.
 
 #### Scenario: The sample rates (manual)
 
@@ -86,10 +93,12 @@ Pinned by `client-v2/src/shared/lib/reporter/sentry-replay.integration.test.ts`,
 ### Requirement: Visitors who allowed analytics alone are asked again
 
 The choice SHALL be stored under a new `localStorage` key, `telemetry-consent`.
-When that key holds no choice, a `declined` stored under the old key
-`analytics-consent` SHALL read `declined`; an `allowed` stored there SHALL
-read `unanswered`, so the banner asks once more. Storing a choice SHALL remove
-the old key.
+A `declined` under the old key `analytics-consent` SHALL read `declined`, even
+when the new key holds a choice, since only a tab opened before this release
+writes the old key after the new one exists. Otherwise an `allowed` under the
+old key SHALL read `unanswered`, so the banner asks once more. Storing a choice
+SHALL remove the old key; a removal storage refuses SHALL NOT make the choice
+read as unsaved.
 
 #### Scenario: A visitor who allowed before replay
 
@@ -108,7 +117,7 @@ read "Playground uses Google Analytics to see which features people use, and
 Sentry session replay to see what led to an error. Replays hide all text and
 everything you type. Allow both?", followed by the "Privacy policy" link. It
 SHALL show while the choice is `unanswered` in a build with a GA4 measurement
-id or a Sentry DSN. The Settings row in Advanced SHALL be labelled "Analytics
+id, or with a Sentry DSN in a build that carries the reporter. The Settings row in Advanced SHALL be labelled "Analytics
 and session replay" with the help line "Send usage events to Google Analytics
 and masked session replays to Sentry."; its switch keeps the `aria-label`
 "Analytics".

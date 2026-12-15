@@ -10,7 +10,8 @@ import type { ConsentVia } from "../model/telemetry";
  */
 const CONSENT_UNSAVED_TEXT: Record<ConsentChoice, string> = {
   declined: "Couldn't save your choice; it applies until you reload.",
-  allowed: "Couldn't save your choice, so analytics stays off.",
+  allowed:
+    "Couldn't save your choice, so analytics and session replay stay off.",
 };
 
 /**

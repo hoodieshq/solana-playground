@@ -27,7 +27,7 @@ code, propose a patch you apply with one click, then build and deploy.
 
 The distinction that matters: the expensive parts already exist here.
 Server-side compilation, deploy to devnet, a test panel generated from the
-program's IDL. An assistant in this environment can _act_, not merely advise.
+program's IDL. An assistant in this environment can *act*, not merely advise.
 
 ## Why it exists
 
@@ -44,7 +44,7 @@ guidance, no connection to the ecosystem's own documentation tooling.
 Three focus areas, in priority order:
 
 1. **AI assistant inside the environment** — a chat module beside the editor that
-   shares project context and can act on it. _Shipped._
+   shares project context and can act on it. *Shipped.*
 2. **Real wallet support** — standard wallet adapters (Phantom, Solflare,
    Backpack) alongside the existing in-browser keypair.
 3. **Modern, responsive interface** — current visual language, works on tablet.
@@ -303,7 +303,7 @@ needs an Anthropic key: the Solana Developer MCP is reached through a gateway
 we deploy with the client, and its tools can be called from a console with no
 model connected at all. The `tools/list` and `tools/call` round trips are
 verified against the live server; what has not been exercised is a full turn
-where a _model_ chooses to call one, since that needs a key.
+where a *model* chooses to call one, since that needs a key.
 
 Not started: real wallet adapters.
 
@@ -405,7 +405,6 @@ assume a network, a faucet or an airdrop for it; ask the user.
   and sent nothing, for a 429, its daily limit or any other failure, the
   terminal, the wallet chip, the wallet menu and the "Not enough SOL" cards
   say so and give these steps with a link filled in:
-
   1. Open the web faucet and sign in with GitHub. It asks for a GitHub
      account with a public repo: with none, fork solana-playground there.
   2. Confirm the airdrop. The address and the amount are filled in.
@@ -417,7 +416,6 @@ assume a network, a faucet or an airdrop for it; ask the user.
   the faucet ignores any other amount or cluster. It keeps its own limit,
   apart from the RPC's, so it often works when the airdrop did not. A local
   validator has no web faucet.
-
 - **Fund from a wallet.** "Send from your wallet" (the wallet chip, the
   account menu's Fund, the "Not enough SOL" cards) opens the Fund dialog,
   which sends SOL from a browser wallet such as Phantom or Solflare to the
