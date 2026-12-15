@@ -212,8 +212,8 @@ export const ROWS: Record<string, RowCopy | undefined> = {
 // `satisfies`
 export const ANALYTICS_ROW: RowCopy = {
   section: "advanced",
-  label: "Analytics",
-  help: "Send usage events to Google Analytics.",
+  label: "Analytics and session replay",
+  help: "Send usage events to Google Analytics and masked session replays to Sentry.",
 };
 
 /** Settings already reported, so a page that re-renders on every scroll reports each once */

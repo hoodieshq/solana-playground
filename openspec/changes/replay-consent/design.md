@@ -20,16 +20,17 @@ the replay code from Sentry's CDN.
 
 ## Decisions
 
-### The reporter gets one switch, `setReplay(allowed)`
+### The reporter gets `startReplay` and `stopReplay`
 
-`Reporter` gains `setReplay(allowed: boolean): void`. In `sentry.ts` it is a
-no-op until `init` has run (no DSN, no client). The first `setReplay(true)`
+`Reporter` gains `startReplay()` and `stopReplay()` (two names, not a boolean
+parameter). In `sentry.ts` both are no-ops until `init` has run (no DSN, no
+client). The first `startReplay()`
 builds `replayIntegration({ maskAllText, maskAllInputs, blockAllMedia })` and
 adds it with `Sentry.addIntegration`; Sentry then samples the session from the
 client's `replaysSessionSampleRate` (0.1) and `replaysOnErrorSampleRate` (1),
 which `sentryOptions` always sets (they do nothing without the integration).
-`setReplay(false)` calls `replay.stop({ flush: false })`, so the pending
-segment is dropped. A later `setReplay(true)` on a stopped integration samples
+`stopReplay()` calls `replay.stop({ flush: false })`, so the pending
+segment is dropped. A later `startReplay()` on a stopped integration samples
 by hand with the same rate: `start()` for a whole session, `startBuffering()`
 otherwise, because Sentry runs its own sampling only when the integration is
 set up. `sentry-off.ts` adds a no-op.
@@ -41,8 +42,8 @@ from the first paint is data taken without consent.
 ### `init.ts` wires the choice to the switch
 
 After `initLogger`, `initObservability` calls
-`reporter.setReplay(readConsent() === "allowed")` and subscribes to the consent
-store with the same mapping. The subscription already covers this tab's writes,
+`followConsentWith(reporter)`: `startReplay` for `allowed`, `stopReplay`
+otherwise, now and on every change of the consent store. The subscription already covers this tab's writes,
 another tab's `storage` event, and a decline storage refused (the store reads
 `declined` for the page). It lives as long as the page, like the logger.
 `widgets/observability` already imports `shared/lib`, so no layer rule changes.

@@ -12,4 +12,6 @@ export const reporter: Reporter = {
   trail: () => {},
   sendFeedback: () =>
     Promise.reject(new Error("This build does not carry a reporter")),
+  startReplay: () => {},
+  stopReplay: () => {},
 };

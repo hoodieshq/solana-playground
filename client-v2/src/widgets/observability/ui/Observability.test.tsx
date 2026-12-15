@@ -15,6 +15,8 @@ vi.mock("@sentry/react", () => ({
   withScope: vi.fn(),
   captureException: vi.fn(),
   captureMessage: vi.fn(),
+  // No client, so the reporter's replay switch does nothing here
+  getClient: vi.fn(),
 }));
 
 afterEach(() => {
@@ -141,15 +143,36 @@ it("should send nothing to Google, and inject no gtag.js, before the visitor all
   expect(document.querySelector('script[src*="googletagmanager"]')).toBeNull();
 });
 
-it("should show the consent banner only when a measurement id is set", () => {
-  const { unmount } = renderObservability(<p>app</p>);
+it("should show no consent banner without a measurement id or a DSN", () => {
+  render(
+    <Observability
+      sentry={{}}
+      googleAnalytics={{}}
+      logLevel="error"
+      fallback={<p role="alert">fallback</p>}
+    >
+      <p>app</p>
+    </Observability>
+  );
+
   expect(
     screen.queryByRole("region", { name: "Analytics consent" })
   ).toBeNull();
-  unmount();
+});
 
+it("should show the consent banner when a measurement id is set", () => {
   renderObservability(<p>app</p>, { measurementId: "G-TEST" });
   expect(
     screen.getByRole("region", { name: "Analytics consent" })
   ).toBeTruthy();
+});
+
+describe("session-replay: A build with a DSN and no measurement id", () => {
+  it("should show the consent banner", () => {
+    renderObservability(<p>app</p>);
+
+    expect(
+      screen.getByRole("region", { name: "Analytics consent" })
+    ).toBeTruthy();
+  });
 });

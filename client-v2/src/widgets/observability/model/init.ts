@@ -6,11 +6,16 @@ import {
   installGlobalHandlers,
   sentryProvider,
 } from "@/shared/lib/logger";
+import type { Reporter } from "@/shared/lib/reporter";
+import { reporter } from "@/shared/lib/reporter";
 import { SAMPLE_RATE } from "@/shared/lib/sample-rate.mjs";
+import type { Consent } from "@/shared/lib/telemetry";
 import {
   ga4Provider,
   initTelemetry,
   logProvider,
+  readConsent,
+  subscribeToConsent,
 } from "@/shared/lib/telemetry";
 
 import { observabilityTelemetry } from "./telemetry";
@@ -65,6 +70,22 @@ const parseTracesSampleRate = (value: string | undefined) => {
   return DEFAULT_TRACES_SAMPLE_RATE;
 };
 
+/**
+ * Keeps session replay in step with the visitor's one analytics and replay
+ * choice: now, on every later choice in this tab, and on one made in another
+ * tab (`session-replay`). Returns the unsubscribe; the page never calls it.
+ */
+const followConsentWith = (
+  target: Pick<Reporter, "startReplay" | "stopReplay">
+) => {
+  const follow = (choice: Consent) => {
+    if (choice === "allowed") target.startReplay();
+    else target.stopReplay();
+  };
+  follow(readConsent());
+  return subscribeToConsent(follow);
+};
+
 /** Runs once per page: React's StrictMode renders twice, and `Sentry.init` must not */
 export const initObservability = ({
   sentry,
@@ -86,6 +107,8 @@ export const initObservability = ({
     ],
   });
   warnAboutMissingIds({ sentry, googleAnalytics });
+  // After `initLogger`, which initialises the reporter when a DSN is set
+  followConsentWith(reporter);
   installGlobalHandlers();
   initTelemetry({
     providers: [ga4Provider(googleAnalytics), logProvider()],
@@ -99,10 +122,72 @@ export const resetObservability = () => {
 };
 
 if (import.meta.vitest) {
-  const { describe, it, expect, vi, afterEach } = import.meta.vitest;
+  const { describe, it, expect, vi, afterEach, beforeAll } = import.meta.vitest;
 
   describe("widgets/observability/model/init", () => {
-    afterEach(() => vi.restoreAllMocks());
+    let writeConsent: typeof import("@/shared/lib/telemetry").writeConsent;
+
+    beforeAll(async () => {
+      ({ writeConsent } = await import("@/shared/lib/telemetry"));
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      window.localStorage.clear();
+    });
+
+    const fakeTarget = () => ({ startReplay: vi.fn(), stopReplay: vi.fn() });
+
+    describe("session-replay: A visitor who has not answered", () => {
+      it("should not start replay", () => {
+        const target = fakeTarget();
+        const unsubscribe = followConsentWith(target);
+        unsubscribe();
+
+        expect(target.startReplay).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("session-replay: Turning the switch off", () => {
+      it("should start replay on Allow and stop it on a later decline", () => {
+        const target = fakeTarget();
+        const unsubscribe = followConsentWith(target);
+
+        writeConsent("allowed");
+        expect(target.startReplay).toHaveBeenCalledTimes(1);
+        writeConsent("declined");
+        unsubscribe();
+
+        expect(target.stopReplay).toHaveBeenLastCalledWith();
+        expect(target.startReplay).toHaveBeenCalledTimes(1);
+      });
+
+      it("should start replay at once for a choice stored on an earlier visit", () => {
+        writeConsent("allowed");
+        const target = fakeTarget();
+        const unsubscribe = followConsentWith(target);
+        unsubscribe();
+
+        expect(target.startReplay).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe("session-replay: A decline in another tab", () => {
+      it("should stop replay when another tab stores a decline", () => {
+        writeConsent("allowed");
+        const target = fakeTarget();
+        const unsubscribe = followConsentWith(target);
+        target.stopReplay.mockClear();
+
+        window.localStorage.setItem("telemetry-consent", "declined");
+        window.dispatchEvent(
+          new StorageEvent("storage", { key: "telemetry-consent" })
+        );
+        unsubscribe();
+
+        expect(target.stopReplay).toHaveBeenCalledTimes(1);
+      });
+    });
 
     it.each([
       { value: undefined, rate: 1, warnings: 0 },

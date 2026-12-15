@@ -5,4 +5,4 @@
 export const TEST_MEASUREMENT_ID = "G-TEST000000";
 
 /** The `localStorage` key `shared/lib/telemetry/consent.ts` keeps the visitor's choice under */
-export const ANALYTICS_CHOICE_KEY = "analytics-consent";
+export const ANALYTICS_CHOICE_KEY = "telemetry-consent";

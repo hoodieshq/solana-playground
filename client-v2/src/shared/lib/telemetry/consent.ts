@@ -2,14 +2,25 @@ import { createLogger } from "../logger";
 
 /**
  * A browser's answer to "may Playground send usage events to Google
- * Analytics?" (`analytics-consent`). `unanswered` until the visitor picks.
+ * Analytics and session replays to Sentry?" (`analytics-consent`,
+ * `session-replay`). `unanswered` until the visitor picks.
  */
 export type Consent = "unanswered" | "allowed" | "declined";
 
 /** What a visitor can pick; `unanswered` is the state before any pick */
 export type ConsentChoice = Exclude<Consent, "unanswered">;
 
-const STORAGE_KEY = "analytics-consent";
+const STORAGE_KEY = "telemetry-consent";
+
+/**
+ * Where the choice lived while the banner named Google Analytics alone. Its
+ * decline still holds; its Allow did not cover session replay, so it reads
+ * `unanswered` and the banner asks again (`session-replay`).
+ */
+const LEGACY_KEY = "analytics-consent";
+
+const isWatchedKey = (key: string | null) =>
+  key === null || key === STORAGE_KEY || key === LEGACY_KEY;
 
 const log = createLogger("telemetry:consent");
 
@@ -25,17 +36,24 @@ const isConsent = (value: unknown): value is Consent =>
  */
 let unsaved: "declined" | undefined;
 
+/** A choice stored under {@link LEGACY_KEY}: only its decline carries over */
+const readLegacyConsent = (): Consent =>
+  window.localStorage.getItem(LEGACY_KEY) === "declined"
+    ? "declined"
+    : "unanswered";
+
 /**
- * The visitor's choice: a decline this page could not store, else the stored one.
- * A missing or unreadable value, a value that is none of the three, and
- * storage that throws (blocked cookies, private windows) all read as
- * `unanswered`, so the page never loads GA4 on a guess.
+ * The visitor's choice: a decline this page could not store, else the stored
+ * one, else what {@link readLegacyConsent} keeps of an older one. A missing or
+ * unreadable value, a value that is none of the three, and storage that
+ * throws (blocked cookies, private windows) all read as `unanswered`, so the
+ * page never loads GA4 or records a replay on a guess.
  */
 export const readConsent = (): Consent => {
   if (unsaved) return unsaved;
   try {
     const value = window.localStorage.getItem(STORAGE_KEY);
-    return isConsent(value) ? value : "unanswered";
+    return isConsent(value) ? value : readLegacyConsent();
   } catch (error) {
     log.debug("localStorage is unreadable; the choice reads as unanswered", {
       context: { error: String(error) },
@@ -59,10 +77,11 @@ export const writeConsent = (choice: ConsentChoice): boolean => {
   let isSaved: boolean;
   try {
     window.localStorage.setItem(STORAGE_KEY, choice);
+    window.localStorage.removeItem(LEGACY_KEY);
     unsaved = undefined;
     isSaved = true;
   } catch (error) {
-    log.warn("the analytics choice could not be stored", {
+    log.warn("the analytics and replay choice could not be stored", {
       context: { choice, error: String(error) },
     });
     if (choice === "declined") unsaved = choice;
@@ -80,8 +99,9 @@ export const writeConsent = (choice: ConsentChoice): boolean => {
 export const subscribe = (listener: Listener) => {
   listeners.add(listener);
   const onStorage = (event: StorageEvent) => {
-    // A null key is `localStorage.clear()`, which also drops the choice
-    if (event.key === null || event.key === STORAGE_KEY) {
+    // A null key is `localStorage.clear()`, which also drops the choice; a tab
+    // opened before this release still writes the legacy key
+    if (isWatchedKey(event.key)) {
       // Another tab's choice was stored, and is the latest one
       unsaved = undefined;
       listener(readConsent());
@@ -215,6 +235,40 @@ if (import.meta.vitest) {
       writeConsent("allowed");
 
       expect(heard).toEqual(["allowed", "declined"]);
+    });
+
+    it("should ask again a visitor who allowed before replay was named", () => {
+      window.localStorage.setItem(LEGACY_KEY, "allowed");
+      expect(readConsent()).toBe("unanswered");
+    });
+
+    it("should keep a decline given before replay was named", () => {
+      window.localStorage.setItem(LEGACY_KEY, "declined");
+      expect(readConsent()).toBe("declined");
+    });
+
+    it("should prefer the current key over the legacy one", () => {
+      window.localStorage.setItem(LEGACY_KEY, "declined");
+      window.localStorage.setItem(STORAGE_KEY, "allowed");
+      expect(readConsent()).toBe("allowed");
+    });
+
+    it("should drop the legacy key once a choice is stored", () => {
+      window.localStorage.setItem(LEGACY_KEY, "declined");
+      writeConsent("allowed");
+      expect(window.localStorage.getItem(LEGACY_KEY)).toBeNull();
+      expect(window.localStorage.getItem(STORAGE_KEY)).toBe("allowed");
+    });
+
+    it("should hear another tab that still writes the legacy key", () => {
+      const heard: Consent[] = [];
+      const unsubscribe = subscribe((choice) => heard.push(choice));
+
+      window.localStorage.setItem(LEGACY_KEY, "declined");
+      window.dispatchEvent(new StorageEvent("storage", { key: LEGACY_KEY }));
+      unsubscribe();
+
+      expect(heard).toEqual(["declined"]);
     });
 
     it("should tell subscribers of a change another tab made", () => {

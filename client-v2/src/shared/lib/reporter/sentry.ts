@@ -57,6 +57,9 @@ const reportWithheldTransaction = (failure: string | undefined) => {
 
 const scrubTransaction = scrubTransactionWith(reportWithheldTransaction);
 
+/** The share of consenting sessions recorded whole; the rest keep a buffer sent with an error */
+const REPLAYS_SESSION_SAMPLE_RATE = 0.1;
+
 /** What `init` passes `Sentry.init`, and the integration test passes it too */
 export const sentryOptions = ({
   dsn,
@@ -72,6 +75,9 @@ export const sentryOptions = ({
   tracePropagationTargets: [],
   // Only a static transaction runs `beforeSendTransaction`, the one hook that can drop it
   traceLifecycle: "static",
+  // Read only once `startReplay` adds the replay integration, which it does after consent
+  replaysSessionSampleRate: REPLAYS_SESSION_SAMPLE_RATE,
+  replaysOnErrorSampleRate: 1,
   integrations: (defaults) => [
     ...defaults.filter((integration) => !LEFT_OUT.has(integration.name)),
     Sentry.browserTracingIntegration(),
@@ -178,10 +184,63 @@ const sendFeedback = async ({ message, name, source, tags }: Feedback) => {
   await delivery;
 };
 
+type Replay = ReturnType<typeof Sentry.replayIntegration>;
+
+/**
+ * The page's replay integration, made on the first Allow: Sentry allows one
+ * per page, and making it in `init` would record before the visitor answered
+ */
+let replay: Replay | undefined;
+
+/** Whether `replay` records now, in either of its modes */
+let isRecording = false;
+
+/** Masks everything a person reads or types, and records no request or response detail */
+const replayFor = () =>
+  Sentry.replayIntegration({
+    maskAllText: true,
+    maskAllInputs: true,
+    blockAllMedia: true,
+    networkDetailAllowUrls: [],
+    networkCaptureBodies: false,
+  });
+
+/**
+ * Sentry samples a session only when the integration is set up, so a replay
+ * restarted after a decline is sampled here, at the client's own rate
+ */
+const restart = (stopped: Replay) => {
+  if (Math.random() < REPLAYS_SESSION_SAMPLE_RATE) stopped.start();
+  else stopped.startBuffering();
+};
+
+const startReplay = () => {
+  // No client: no DSN, or `init` has not run, so there is nothing to record for
+  if (!Sentry.getClient() || isRecording) return;
+  isRecording = true;
+  if (replay) {
+    restart(replay);
+    return;
+  }
+  replay = replayFor();
+  Sentry.addIntegration(replay);
+};
+
+const stopReplay = () => {
+  if (!replay || !isRecording) return;
+  isRecording = false;
+  // `flush: false`: the segment not yet sent stays in the page, since consent is gone
+  replay.stop({ flush: false }).catch((error: unknown) => {
+    Sentry.captureException(error);
+  });
+};
+
 export const reporter: Reporter = {
   carried: true,
   init,
   capture,
   trail,
   sendFeedback,
+  startReplay,
+  stopReplay,
 };

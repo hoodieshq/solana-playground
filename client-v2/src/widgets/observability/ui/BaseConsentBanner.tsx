@@ -8,7 +8,7 @@ interface BaseConsentBannerProps {
 
 /**
  * The question Playground asks a visitor once, at the foot of the window
- * (`analytics-consent`). It only draws: the choice is stored and tracked by
+ * (`analytics-consent`, `session-replay`): one answer covers both. It only draws: the choice is stored and tracked by
  * `ConsentBanner`. Its look follows the theme tokens; "Privacy policy" opens
  * in a new tab.
  */
@@ -22,8 +22,9 @@ export const BaseConsentBanner = ({
       className="pointer-events-auto mx-auto flex max-w-160 flex-col gap-3 rounded-xl border border-border bg-popover p-4 font-sans text-popover-foreground shadow-lg sm:flex-row sm:items-center sm:gap-4"
     >
       <p className="flex-1 text-caption">
-        Playground uses Google Analytics to see which features people use. Allow
-        it?{" "}
+        Playground uses Google Analytics to see which features people use, and
+        Sentry session replay to see what led to an error. Replays hide all text
+        and everything you type. Allow both?{" "}
         <a
           href={PRIVACY_POLICY_URL}
           target="_blank"

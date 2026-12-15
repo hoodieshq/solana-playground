@@ -18,11 +18,14 @@ is missing, unreadable or not one of the three SHALL read as `unanswered`.
 Storage that throws SHALL read as `unanswered` and SHALL NOT break the page.
 
 #### Scenario: A fresh browser
+
 - **WHEN** a visitor opens Playground for the first time
 - **THEN** the choice reads `unanswered`
 
 #### Scenario: Storage is blocked (manual)
+
 Pinned by the in-source blocks of `client-v2/src/shared/lib/telemetry/consent.ts` and `providers/ga4.ts`, under `yarn test-unit`.
+
 - **WHEN** the browser throws on every `localStorage` access
 - **THEN** the page renders, the choice reads `unanswered`, and GA4 does not load
 
@@ -35,12 +38,16 @@ an Allow, the choice SHALL keep reading what it read before, GA4 SHALL NOT load,
 and the visitor SHALL be told "Couldn't save your choice, so analytics stays off."
 
 #### Scenario: A Decline storage refuses (manual)
+
 Pinned by the in-source block of `client-v2/src/shared/lib/telemetry/consent.ts` and `client-v2/src/widgets/observability/ui/ConsentBanner.test.tsx`, under `yarn test-unit`.
+
 - **WHEN** a visitor who allowed analytics turns it off and storage throws on the write
 - **THEN** the choice reads `declined` until reload, no further event reaches `gtag`, and the toast says the choice applies until reload
 
 #### Scenario: An Allow storage refuses (manual)
+
 Pinned by the in-source block of `client-v2/src/shared/lib/telemetry/consent.ts` and `client-v2/src/widgets/observability/ui/ConsentBanner.test.tsx`, under `yarn test-unit`.
+
 - **WHEN** a visitor presses Allow and storage throws on the write
 - **THEN** the choice still reads `unanswered`, GA4 does not load, and the toast says analytics stays off
 
@@ -52,10 +59,12 @@ request SHALL go to `googletagmanager.com` or `google-analytics.com`, and no
 gtag queue SHALL exist on `window`.
 
 #### Scenario: A visitor who declines
+
 - **WHEN** a visitor presses Decline on the banner and then opens Settings and builds a program
 - **THEN** no request goes to `googletagmanager.com` during the visit
 
 #### Scenario: A visitor who allows
+
 - **WHEN** a visitor with a measurement id configured presses Allow on the banner
 - **THEN** `gtag.js` loads once and the next tracked event reaches `gtag`
 
@@ -66,6 +75,7 @@ sent to GA4, then or after a later Allow. Events tracked after Allow SHALL be
 sent.
 
 #### Scenario: Allowing after some use
+
 - **WHEN** a visitor tracks `dply_started`, then presses Allow, then tracks `dply_succeeded`
 - **THEN** GA4 receives `dply_succeeded` and never `dply_started`
 
@@ -73,11 +83,13 @@ sent.
 
 While the choice is `unanswered` in a build with a measurement id, a banner (`role` "region", `aria-label`
 "Analytics consent") SHALL show at the foot of the window with the line
-"Playground uses Google Analytics to see which features people use. Allow
-it?", a "Privacy policy" link to `https://solana.com/privacy-policy` that
+"Playground uses Google Analytics to see which features people use, and
+Sentry session replay to see what led to an error. Replays hide all text and
+everything you type. Allow both?" (the `replay-consent` change), a "Privacy policy" link to `https://solana.com/privacy-policy` that
 opens in a new tab, and the buttons "Decline" and "Allow".
 
 #### Scenario: The banner on a fresh browser
+
 - **WHEN** a visitor opens Playground with no stored choice
 - **THEN** the banner shows with Decline, Allow and the Privacy policy link
 
@@ -87,23 +99,28 @@ Either button SHALL store the choice and close the banner. The banner SHALL NOT
 show again in that browser while a choice is stored.
 
 #### Scenario: The banner after an answer
+
 - **WHEN** a visitor presses Decline and reloads the page
 - **THEN** no banner shows
 
 ### Requirement: Settings change the choice
 
 The Settings page SHALL hold an "Analytics" switch in the Advanced section,
-with the help line "Send usage events to Google Analytics." It SHALL read on
+in the row "Analytics and session replay", with the help line "Send usage
+events to Google Analytics and masked session replays to Sentry." (the
+`replay-consent` change) It SHALL read on
 for `allowed` and off for `unanswered` or `declined`. Turning it on SHALL
 store `allowed` and load GA4 without a reload. Turning it off SHALL store
 `declined`, stop sending events at once, and remove GA4's cookies on the app's
 domain.
 
 #### Scenario: Turning analytics off
+
 - **WHEN** a visitor who allowed analytics turns the Analytics switch off
 - **THEN** the choice reads `declined`, no further event reaches `gtag`, and no `_ga` cookie remains on the app's domain
 
 #### Scenario: Turning analytics on from Settings
+
 - **WHEN** a visitor who declined turns the Analytics switch on
 - **THEN** the choice reads `allowed` and `gtag.js` loads without a reload
 
@@ -116,5 +133,6 @@ choice is stored, with `choice` (`allowed`, `declined`) and `via` (`banner`,
 provider.
 
 #### Scenario: Declining on the banner
+
 - **WHEN** a visitor presses Decline on the banner
 - **THEN** `obs_analytics_consent_set` with `choice: "declined"` and `via: "banner"` is tracked, and GA4 does not receive it

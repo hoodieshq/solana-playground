@@ -170,7 +170,7 @@ test("analytics-consent: The banner on a fresh browser", async ({ page }) => {
 
   await expect(banner(page)).toBeVisible(LONG);
   await expect(banner(page)).toContainText(
-    "Playground uses Google Analytics to see which features people use. Allow it?"
+    "Playground uses Google Analytics to see which features people use, and Sentry session replay to see what led to an error. Replays hide all text and everything you type. Allow both?"
   );
   const link = banner(page).getByRole("link", { name: "Privacy policy" });
   await expect(link).toHaveAttribute(

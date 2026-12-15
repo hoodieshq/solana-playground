@@ -18,7 +18,8 @@ export interface ObservabilityProps extends ObservabilityConfig {
 
 /**
  * Initialises the logger, Sentry and telemetry, then renders `children`
- * under an error boundary. Each vendor does nothing until its id is passed.
+ * under an error boundary. Each vendor does nothing until its id is passed;
+ * with either id, the consent banner asks once about both.
  */
 export const Observability = ({
   sentry,
@@ -36,7 +37,8 @@ export const Observability = ({
     <LoggerErrorBoundary fallback={fallback} staleFallback={staleFallback}>
       <GoogleAnalytics measurementId={googleAnalytics.measurementId} />
       {children}
-      {googleAnalytics.measurementId && <ConsentBanner />}
+      {/* Either vendor alone has something to ask about (`session-replay`) */}
+      {(googleAnalytics.measurementId || sentry.dsn) && <ConsentBanner />}
     </LoggerErrorBoundary>
   );
 };

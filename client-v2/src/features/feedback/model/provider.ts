@@ -73,6 +73,8 @@ if (import.meta.vitest) {
       capture: vi.fn(),
       trail: vi.fn(),
       sendFeedback: vi.fn(() => Promise.resolve()),
+      startReplay: vi.fn(),
+      stopReplay: vi.fn(),
     });
 
     it.each([true, false])(

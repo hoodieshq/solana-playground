@@ -28,4 +28,11 @@ export interface Reporter {
   trail(entry: LogEntry): void;
   /** Resolves when the feedback is accepted; rejects when it is not delivered */
   sendFeedback(feedback: Feedback): Promise<void>;
+  /**
+   * Starts session replay, once the visitor allowed it (`session-replay`).
+   * Does nothing before `init`, so a build without a DSN never records.
+   */
+  startReplay(): void;
+  /** Stops session replay without sending what it has not sent yet */
+  stopReplay(): void;
 }

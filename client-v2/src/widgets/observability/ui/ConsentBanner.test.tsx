@@ -34,7 +34,7 @@ describe("ConsentBanner", () => {
     render(<ConsentBanner />);
 
     expect(banner()?.textContent).toContain(
-      "Playground uses Google Analytics to see which features people use. Allow it?"
+      "Playground uses Google Analytics to see which features people use, and Sentry session replay to see what led to an error. Replays hide all text and everything you type. Allow both?"
     );
     const link = screen.getByRole("link", { name: "Privacy policy" });
     expect(link.getAttribute("href")).toBe("https://solana.com/privacy-policy");
@@ -131,7 +131,7 @@ describe("a choice storage refuses", () => {
   let toast: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    window.localStorage.setItem("analytics-consent", "allowed");
+    window.localStorage.setItem("telemetry-consent", "allowed");
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("blocked");
     });
