@@ -49,7 +49,7 @@ Pinned by the in-source block of `client-v2/src/shared/lib/telemetry/consent.ts`
 Pinned by the in-source block of `client-v2/src/shared/lib/telemetry/consent.ts` and `client-v2/src/widgets/observability/ui/ConsentBanner.test.tsx`, under `yarn test-unit`.
 
 - **WHEN** a visitor presses Allow and storage throws on the write
-- **THEN** the choice still reads `unanswered`, GA4 does not load, and the toast says analytics stays off
+- **THEN** the choice still reads `unanswered`, GA4 does not load, and the toast says analytics and session replay stay off
 
 ### Requirement: GA4 runs only while the choice is allowed
 

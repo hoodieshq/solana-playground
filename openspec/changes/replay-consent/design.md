@@ -7,7 +7,7 @@
 is the only module that imports `@sentry/react`; `sentry-off.ts` replaces it in
 builds without Sentry. `widgets/observability/model/init.ts` initialises the
 logger (which calls `reporter.init` when a DSN is set) and telemetry once per
-page. No replay integration exists today. `@sentry/react` is 11.4.
+page. Before this change the reporter added no replay integration.
 
 ## Goals / Non-Goals
 
@@ -27,9 +27,9 @@ parameter); `widgets/observability` is their one caller. In `sentry.ts` both are
 no-ops until `init` has run (no DSN, no client). The first `startReplay()`
 builds `replayIntegration` with text, inputs and media masked and no network
 detail, and adds it with `Sentry.addIntegration`; Sentry then samples the
-session from the client's `replaysSessionSampleRate` (0.1) and
-`replaysOnErrorSampleRate` (1), which `sentryOptions` always sets (they do
-nothing without the integration). `stopReplay()` calls
+session from the client's replay sample rates, which `sentryOptions` always
+sets from `REPLAYS_SESSION_SAMPLE_RATE` (they do nothing without the
+integration). `stopReplay()` calls
 `replay.stop({ flush: false })`, so the pending segment is dropped.
 
 The replay's lifecycle is one union, `idle | recording | stopped`; a stopped

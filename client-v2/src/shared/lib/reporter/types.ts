@@ -33,6 +33,6 @@ export interface Reporter {
    * Does nothing before `init`, so a build without a DSN never records.
    */
   startReplay(): void;
-  /** Stops session replay without sending what it has not sent yet */
+  /** Called when consent is withdrawn, so what was recorded but not sent yet must not leave the page */
   stopReplay(): void;
 }

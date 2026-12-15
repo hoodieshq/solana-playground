@@ -10,15 +10,13 @@ import { resetTelemetry, writeConsent } from "@/shared/lib/telemetry";
 import { resetObservability } from "../model/init";
 import { Observability } from "./Observability";
 
-vi.mock("@sentry/react", () => ({
-  init: vi.fn(),
-  withStaticSpan: vi.fn((callback: unknown) => callback),
-  withScope: vi.fn(),
-  captureException: vi.fn(),
-  captureMessage: vi.fn(),
-  // No client, so the reporter's replay switch does nothing here
-  getClient: vi.fn(),
-}));
+// The real module, spied, so an export the reporter starts using is still there; only `init` is stubbed,
+// so no client exists and the reporter's replay switch does nothing here
+vi.mock("@sentry/react", { spy: true });
+
+beforeEach(() => {
+  vi.mocked(Sentry.init).mockImplementation(() => undefined);
+});
 
 afterEach(() => {
   window.localStorage.clear();

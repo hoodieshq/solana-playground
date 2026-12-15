@@ -62,14 +62,11 @@ describe("session-replay", () => {
   });
 
   describe("session-replay: A visitor who allows", () => {
-    it("should add a replay, sampled by the client's rates", () => {
+    it("should add a replay", () => {
       reporter.init({ dsn: DSN, tracesSampleRate: 0 });
       reporter.startReplay();
 
-      requireReplay();
-      const options = Sentry.getClient<BrowserClient>()?.getOptions();
-      expect(options?.replaysSessionSampleRate).toBe(0.1);
-      expect(options?.replaysOnErrorSampleRate).toBe(1);
+      expect(replayOf()).toBeDefined();
     });
 
     it("should add the replay once however often it is allowed", () => {
@@ -157,7 +154,9 @@ describe("session-replay", () => {
 
       await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
     });
+  });
 
+  describe("session-replay: Allow and decline in quick succession", () => {
     it("should start nothing when a decline follows an Allow before the last stop finished", async () => {
       reporter.init({ dsn: DSN, tracesSampleRate: 0 });
       reporter.startReplay();
@@ -201,6 +200,16 @@ describe("session-replay", () => {
       finishStop();
 
       await vi.waitFor(() => expect(buffer).toHaveBeenCalledTimes(1));
+    });
+  });
+
+  describe("session-replay: The sample rates", () => {
+    it("should record a tenth of sessions whole and buffer the rest for errors", () => {
+      reporter.init({ dsn: DSN, tracesSampleRate: 0 });
+
+      const options = Sentry.getClient<BrowserClient>()?.getOptions();
+      expect(options?.replaysSessionSampleRate).toBe(0.1);
+      expect(options?.replaysOnErrorSampleRate).toBe(1);
     });
   });
 

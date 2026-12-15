@@ -204,8 +204,8 @@ let replayState: ReplayState = { kind: "idle" };
 /** The last stop: a restart waits for it, so a stop finishing late never ends the new recording */
 let stopping: Promise<void> = Promise.resolve();
 
-/** Masks everything a person reads or types, and records no request or response detail */
-const replayFor = () =>
+/** A replay may show only the page's shape: what a person reads or types, and what the app sends, can hold their code and keys */
+const maskedReplay = () =>
   Sentry.replayIntegration({
     maskAllText: true,
     maskAllInputs: true,
@@ -250,7 +250,7 @@ const startReplay = () => {
     return;
   }
   try {
-    const replay = replayFor();
+    const replay = maskedReplay();
     // Sentry draws the session sample as it sets the integration up
     Sentry.addIntegration(replay);
     replayState = { kind: "recording", replay };
