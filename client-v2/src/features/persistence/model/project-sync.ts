@@ -19,6 +19,7 @@ import { DELETED_REASON } from "./deleted.mjs";
 import {
   isMissing,
   report,
+  reportExpected,
   reportRefused,
   transportCause,
 } from "./diagnostics";
@@ -94,7 +95,8 @@ type PushOptions = {
  * Why sync left a project alone as another account's.
  *
  * - `not-uploaded`: a push or a reconcile met the previous user's leftover
- *   project and did not upload it. Expected on a shared browser.
+ *   project and did not upload it. Expected on a shared browser, so it is
+ *   warned of and never reaches error tracking.
  * - `hiding-account-copy`: the account signed in holds a project under the
  *   same id, a tutorial's, and the leftover is in its way: the user sees the
  *   other account's files, their edits do not sync, and nothing on screen
@@ -2060,7 +2062,9 @@ export class PgProjectSync {
     const key = `${why}:${projectId}`;
     if (PgProjectSync._disowned.has(key)) return;
     PgProjectSync._disowned.add(key);
-    report(`sync ${projectId}: ${DISOWNED_REPORTS[why]}`, null);
+    const what = `sync ${projectId}: ${DISOWNED_REPORTS[why]}`;
+    if (why === "not-uploaded") reportExpected(what);
+    else report(what, null);
   }
 
   /** Sign-out: the account's state goes, the listeners stay */

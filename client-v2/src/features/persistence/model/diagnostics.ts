@@ -87,6 +87,16 @@ const record = (what: string, error: unknown) => {
   if (failures.length > MAX) failures.shift();
 };
 
+/**
+ * Record an outcome sync chose on purpose, and warn of it. It is listed with
+ * the failures, since the user's work is not being saved, but nothing broke,
+ * so error tracking does not hear of it.
+ */
+export const reportExpected = (what: string) => {
+  record(what, undefined);
+  log.warn(what, { context: { what } });
+};
+
 export const report = (what: string, error: unknown) => {
   record(what, error);
   const context = { what: `${what} failed` };
