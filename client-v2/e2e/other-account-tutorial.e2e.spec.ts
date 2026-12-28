@@ -80,17 +80,19 @@ const write = async (page: Page, line: string) => {
   await expect(code(page)).toContainText(line);
 };
 
+/** What the intro shows in the editor before Start */
+const preview = /anchor_lang/;
+
 const textOf = (held: { files: Files } | undefined) =>
   Object.values(held?.files ?? {}).join("\n");
 
-test("a second account starts a tutorial over, and the first gets its copy back", async ({
-  page,
-}) => {
+test("client-v2-account: The second account starts over", async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const server = await serve(page);
 
   await page.goto("/tutorials/hello-anchor");
+  await expect(code(page)).toContainText(preview, LONG);
   await startStep(page).click(LONG);
   await expect(code(page)).toBeVisible(LONG);
   await write(page, "// ada was here");
@@ -113,6 +115,8 @@ test("a second account starts a tutorial over, and the first gets its copy back"
     .click();
   await expect(startStep(page)).toBeVisible(LONG);
   await expect(banner(page)).toHaveCount(0);
+  // The tutorial's own preview, not the pane the removed workspace left
+  await expect(code(page)).toContainText(preview, LONG);
   await page.screenshot({ path: test.info().outputPath("started-over.png") });
 
   await startStep(page).click();

@@ -52,7 +52,7 @@ const stubExplorer = () => {
     Object.keys(list).find((n) => list[n] === id)
   );
   const clear = (name: string) => {
-    for (const path of [...store().keys()]) {
+    for (const path of Array.from(store().keys())) {
       if (path.startsWith(`/${name}/`)) store().delete(path);
     }
   };
@@ -222,7 +222,7 @@ describe("a tutorial another account left here", () => {
     expect(during).toEqual({ disowned: true, mark: false });
   });
 
-  it("gives way to the account's own copy", async () => {
+  it("client-v2-account: The second account has its own copy", async () => {
     await leftByAda();
     account([row], "bob's own");
     await reconcile();
@@ -245,7 +245,7 @@ describe("giving the copy back", () => {
     await PgSyncClaim.claim(TUT);
   };
 
-  it("returns the first account's work, and uploads only that to it", async () => {
+  it("client-v2-account: The first account comes back", async () => {
     await bobStartedOver();
     signIn("ada");
     account([row], "ada 1");
