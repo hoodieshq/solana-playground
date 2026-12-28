@@ -1,6 +1,17 @@
+// TODO(ui-migration 1.4): a feature importing a feature; copies set aside are kept per signed-in account
+import { PgSession } from "@/features/auth";
+
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgAccountList } from "./account-list";
+import {
+  asideProjectIds,
+  isForeignTo,
+  readAside,
+  vacate,
+  writeAside,
+} from "./aside-records";
 import { report } from "./diagnostics";
+import { setAside } from "./project-aside";
 import type { Conflict, ServerProject } from "./project-sync";
 import {
   freeName,
@@ -16,6 +27,7 @@ import {
   SYNCED_WORKSPACE_FILES,
 } from "./snapshot";
 import { PgSyncBase } from "./sync-base";
+import { PgSyncClaim } from "./sync-claim";
 import { withSyncLock } from "./sync-lock";
 import type { SyncMark } from "./sync-mark";
 import { PgSyncMark } from "./sync-mark";
@@ -271,6 +283,10 @@ const passUnlocked = async (): Promise<SyncResult> => {
   // so paying it for a browser that is not syncing at all is not cheap.
   if (!(await PgProjectSync.isAvailable())) return result;
 
+  // Before anything compares a workspace with this account's mark: one that
+  // holds another account's files would read as this account's work
+  const foreign = await giveBackCopies(result);
+
   const server = await PgProjectSync.list();
   // Not knowing what the account holds is not the same as it holding nothing.
   // Everything below decides on absence, so without the list there is nothing
@@ -322,6 +338,13 @@ const passUnlocked = async (): Promise<SyncResult> => {
           result.imported.push(name);
           result.latest ??= name;
         }
+        continue;
+      }
+
+      // Another account's copy under an id this account has a mark for: the
+      // mark is about a copy that is not in the workspace
+      if (foreign.has(project.id)) {
+        PgProjectSync.disown(project.id, "hiding-account-copy");
         continue;
       }
 
@@ -389,12 +412,88 @@ const passUnlocked = async (): Promise<SyncResult> => {
 
   // Deletes first: a holder deleted on the other device frees its name for
   // a stand-in in the same pass
-  await settleDeletes(serverIds, result);
+  await settleDeletes({ serverIds, foreign }, result);
   if (result.stoodDown) return result;
   await settleSteppedNames(server);
   await pushNeverSynced(serverIds, result);
 
   return result;
+};
+
+/**
+ * Give this account back the copies another one set aside here ("Start over
+ * in my account"), ahead of everything that reads its workspaces.
+ *
+ * What the workspace holds meanwhile is set aside in turn, for the account it
+ * belongs to. The copy leaves the record only once it is in the workspace, so
+ * a pass that dies in between gives it back again. This account's mark was
+ * kept all along, so the rest of the pass treats the copy as any other: what
+ * it held that never uploaded goes up or merges.
+ *
+ * @returns the projects whose workspace is still not this account's
+ */
+const giveBackCopies = async (result: SyncResult): Promise<Set<string>> => {
+  const foreign = new Set<string>();
+  const userId = PgSession.get()?.id;
+  if (!userId) return foreign;
+
+  let ids: string[];
+  try {
+    ids = await asideProjectIds();
+  } catch (e) {
+    // Every push still asks for itself (`belongsToAnotherAccount`)
+    report("list copies set aside", e);
+    return foreign;
+  }
+
+  for (const id of ids) {
+    try {
+      // With a link open there is no list to put a workspace in
+      if (!isWorkspaceListMissing()) await giveBack(userId, id, result);
+    } catch (e) {
+      report(`give back ${id}`, e);
+    }
+    if (await isForeignTo(userId, id)) foreign.add(id);
+  }
+  return foreign;
+};
+
+const giveBack = async (
+  userId: string,
+  projectId: string,
+  result: SyncResult
+) => {
+  const { copies, returning } = await readAside(projectId);
+  const mine = copies[userId];
+  if (!mine) return;
+
+  const local = PgExplorer.workspaceNameOf(projectId);
+  if (local) {
+    const before =
+      returning === userId
+        ? (await snapshotOf(local)).files
+        : await setAside({ userId, returning: true }, projectId, local);
+    await PgProjectSync.putBack(projectId, local, {
+      before: before ?? {},
+      files: mine.files,
+    });
+    result.replaced.push(local);
+  } else {
+    const name = freeName(mine.name);
+    await PgExplorer.importWorkspace(name, {
+      id: projectId,
+      files: mine.files,
+    });
+    result.imported.push(name);
+  }
+
+  // Never uploaded, so only a claim can say it is this account's: the other
+  // one may have a mark for the id by now
+  if (await PgSyncMark.exists(projectId)) await PgSyncMark.markDirty(projectId);
+  else await PgSyncClaim.claim(projectId);
+
+  const { [userId]: _given, ...rest } = (await readAside(projectId)).copies;
+  await writeAside(projectId, { copies: rest, occupant: userId });
 };
 
 /** Mark a pass as stopped for want of the explorer's workspace list */
@@ -498,11 +597,8 @@ const rebaseWholeSnapshotMark = async (
  * account's mark before its own upload, so the push's check would never see
  * it, and the previous user's files would reach this account.
  *
- * Skipping it leaves a known gap: the account's own copy is never brought
- * down while the leftover holds the id, so the user goes on seeing the other
- * account's files, and their edits to them do not sync. Reaching it takes two
- * GitHub accounts signing in on one browser, so it is reported under its own
- * message (`hiding-account-copy`) rather than handled.
+ * It is skipped, and the banner asks: the account's own copy cannot come down
+ * while the leftover holds the id.
  *
  * @returns the conflict actually raised, or `null` when it settled itself
  */
@@ -512,7 +608,7 @@ const settleDivergence = async (
   result: SyncResult
 ): Promise<Conflict | null> => {
   if (await PgSyncMark.belongsToAnotherAccount(projectId)) {
-    PgProjectSync.reportDisowned(projectId, "hiding-account-copy");
+    PgProjectSync.disown(projectId, "hiding-account-copy");
     return null;
   }
 
@@ -614,9 +710,15 @@ const importFresh = async (
  * "never uploaded" -- the list endpoint filters tombstones out, so both look
  * like absence without one.
  */
-const settleDeletes = async (serverIds: Set<string>, result: SyncResult) => {
+const settleDeletes = async (
+  { serverIds, foreign }: Record<"serverIds" | "foreign", ReadonlySet<string>>,
+  result: SyncResult
+) => {
   for (const projectId of await PgSyncMark.projectIds()) {
     if (serverIds.has(projectId)) continue;
+    // The workspace is another account's copy, or this account's waits aside:
+    // neither is a project gone from both sides, or one to delete here
+    if (foreign.has(projectId)) continue;
     // A link opened while this awaited: every project is now missing from
     // the explorer's list, and would read as gone from both sides
     if (isWorkspaceListMissing()) {
@@ -687,7 +789,11 @@ const pushNeverSynced = async (serverIds: Set<string>, result: SyncResult) => {
     // delete elsewhere -- `settleDeletes`'s -- and a create-only upload of it
     // a refusal against the tombstone
     if (await PgSyncMark.exists(id)) continue;
-    if (await PgSyncMark.belongsToAnotherAccount(id)) continue;
+    if (await PgSyncMark.belongsToAnotherAccount(id)) {
+      // Said on opening it, not only once an edit is refused
+      PgProjectSync.disown(id, "not-uploaded");
+      continue;
+    }
     if (!(await PgWorkspaceRegistry.has(name, id))) continue;
 
     try {
@@ -821,6 +927,7 @@ const releaseWhere = async (
         if (!id || !(await isRemovable(id, name))) continue;
 
         await PgExplorer.deleteWorkspace(name);
+        await vacate(id);
         removed.push(name);
       } catch (e) {
         report(`release ${name}`, e);

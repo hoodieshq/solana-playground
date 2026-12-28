@@ -8,6 +8,7 @@ import {
 } from "../../../utils/explorer/config-file";
 import { PgFs } from "../../../utils/explorer/fs";
 import type { Disposable } from "../../../utils/types";
+import { isForeignTo } from "./aside-records";
 import { report } from "./diagnostics";
 import type { FileHashes } from "./snapshot";
 import { PgSyncClaim } from "./sync-claim";
@@ -422,16 +423,41 @@ export class PgSyncMark {
     const userId = currentUserId();
 
     try {
-      for (const owner of await PgFs.readDir(ROOT)) {
-        if (owner === (userId && encodeURIComponent(userId))) continue;
-        if (await PgFs.exists(pathOf(decodeURIComponent(owner), projectId))) {
-          return true;
-        }
-      }
-      return false;
+      const owners = await PgSyncMark.ownersOf(projectId);
+      return owners.some((owner) => owner !== userId);
     } catch (e) {
-      if (!isMissing(e)) report(`owners of ${projectId}`, e);
+      report(`owners of ${projectId}`, e);
       return false;
+    }
+  }
+
+  /** Every account holding a mark for a project. Failures throw */
+  static async ownersOf(projectId: string): Promise<string[]> {
+    let owners: string[];
+    try {
+      owners = (await PgFs.readDir(ROOT)).map(decodeURIComponent);
+    } catch (e) {
+      if (isMissing(e)) return [];
+      throw e;
+    }
+    const holding: string[] = [];
+    for (const owner of owners) {
+      if (await PgFs.exists(pathOf(owner, projectId))) holding.push(owner);
+    }
+    return holding;
+  }
+
+  /** The files an account last agreed on, `undefined` when its mark has none */
+  static async filesOf(
+    userId: string,
+    projectId: string
+  ): Promise<FileHashes | undefined> {
+    try {
+      const raw = await PgFs.readToString(pathOf(userId, projectId));
+      return JSON.parse(raw)?.files ?? undefined;
+    } catch (e) {
+      if (!isMissing(e)) report(`mark of ${projectId} under ${userId}`, e);
+      return undefined;
     }
   }
 
@@ -441,8 +467,13 @@ export class PgSyncMark {
    * readable or not, and no claim (`PgSyncClaim`), while another account has a
    * mark. Without the claim, a tutorial this account started here under the
    * id another account's copy had would read as that account's leftover.
+   *
+   * A mark of this account's own does not settle it where a copy was set
+   * aside: the workspace may hold the other account's (`isForeignTo`).
    */
   static async belongsToAnotherAccount(projectId: string): Promise<boolean> {
+    const userId = currentUserId();
+    if (userId && (await isForeignTo(userId, projectId))) return true;
     return (
       !(await PgSyncMark.exists(projectId)) &&
       !(await PgSyncClaim.has(projectId)) &&

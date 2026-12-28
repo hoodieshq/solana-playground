@@ -8,8 +8,10 @@ import { AsyncButton } from "@/shared/ds/async-button";
 import { reportButtonFailure } from "@/shared/lib/report-button-failure";
 
 import { PgExplorer } from "../../../utils/explorer/explorer";
+import { PgTutorial } from "../../../utils/tutorial";
 import { PgView } from "../../../utils/view";
 import { RenameWorkspace } from "../../../views/sidebar/explorer/Component/Modals/RenameWorkspace";
+import { reconcile } from "../model/project-restore";
 import type { Conflict, ConflictKind, Resolution } from "../model/project-sync";
 import { PgProjectSync } from "../model/project-sync";
 import { MAX_PROJECT_BODY_LABEL } from "../model/project-write.mjs";
@@ -73,11 +75,13 @@ const divergentMessage = (conflict: Conflict) => {
 /**
  * What a banner button does: give an answer (`resolution`, only the answers a
  * button can give alone, since `resolved` carries content), or open the rename
- * dialog for the open project, which is the project the banner is about
+ * dialog for the open project, which is the project the banner is about, or
+ * start a tutorial again in this account (`startOver`)
  */
 type Action = { label: string } & (
   | { kind: "answer"; resolution: Extract<Resolution, string> }
   | { kind: "rename" }
+  | { kind: "start-over" }
 );
 
 /**
@@ -91,7 +95,7 @@ type Prompt<K extends ConflictKind> = {
   title: string;
   variant: "warning" | "error";
   message: (conflict: Extract<Conflict, { kind: K }>) => string;
-  actions: Action[];
+  actions: Action[] | ((conflict: Extract<Conflict, { kind: K }>) => Action[]);
 };
 
 const PROMPTS: { [K in ConflictKind]: Prompt<K> } = {
@@ -116,6 +120,22 @@ const PROMPTS: { [K in ConflictKind]: Prompt<K> } = {
     actions: [
       { label: "Keep a copy", kind: "answer", resolution: "keep-as-new" },
       { label: "Delete anyway", kind: "answer", resolution: "delete-local" },
+    ],
+  },
+  // Another account's copy of a tutorial holds the id this account needs. The
+  // copy is kept for that account, so the answer asks for no confirmation
+  "other-account": {
+    title: "Not saved to your account",
+    variant: "warning",
+    message: ({ hasOwnCopy }) =>
+      hasOwnCopy
+        ? "Another account started this tutorial in this browser, so your changes here are not saved. Your account has its own copy."
+        : "Another account started this tutorial in this browser, so your progress here is not saved to your account.",
+    actions: ({ hasOwnCopy }) => [
+      {
+        label: hasOwnCopy ? "Open my copy" : "Start over in my account",
+        kind: "start-over",
+      },
     ],
   },
   // The two below are refusals rather than questions, so they name the thing
@@ -155,7 +175,23 @@ const PROMPTS: { [K in ConflictKind]: Prompt<K> } = {
 const promptFor = (conflict: Conflict) =>
   PROMPTS[conflict.kind] as Prompt<ConflictKind> & {
     message: (conflict: Conflict) => string;
+    actions: Action[] | ((conflict: Conflict) => Action[]);
   };
+
+/**
+ * Free the tutorial's id from the other account's copy, then open it as this
+ * account has it: the account's own copy, once the pass has brought it down,
+ * or the tutorial from its beginning.
+ */
+const startOver = async (projectId: string) => {
+  const name = PgExplorer.workspaceNameOf(projectId);
+  if (!name) return;
+  if (!(await PgProjectSync.resolve(projectId, "start-over"))) {
+    throw new Error(`start over ${projectId}: the copy here was not set aside`);
+  }
+  await reconcile();
+  await PgTutorial.open(name);
+};
 
 /**
  * Say why a project has stopped syncing, and offer the way out.
@@ -232,13 +268,25 @@ const SyncBanner = () => {
   };
 
   /** What pressing `action` does, and what a failure says did not happen */
-  const pressOf = (action: Action) =>
-    action.kind === "rename"
-      ? {
+  const pressOf = (action: Action, { projectId }: Conflict) => {
+    switch (action.kind) {
+      case "rename":
+        return {
           run: () => PgView.setModal(RenameWorkspace),
           failure: "rename the project",
-        }
-      : { run: () => answer(action.resolution), failure: "apply your choice" };
+        };
+      case "start-over":
+        return {
+          run: () => startOver(projectId),
+          failure: "start the tutorial over",
+        };
+      case "answer":
+        return {
+          run: () => answer(action.resolution),
+          failure: "apply your choice",
+        };
+    }
+  };
 
   const renderBanner = (shown: Conflict) => {
     const prompt = promptFor(shown);
@@ -246,6 +294,10 @@ const SyncBanner = () => {
     // naming files keeps the two whole-project answers only
     const resolvable = shown.kind === "divergent" && !!shown.files?.length;
     const message = prompt.message(shown);
+    const actions =
+      typeof prompt.actions === "function"
+        ? prompt.actions(shown)
+        : prompt.actions;
 
     const named = namedPath(shown);
     const at = named ? message.indexOf(named) : -1;
@@ -293,8 +345,8 @@ const SyncBanner = () => {
             data-slot="callout-actions"
             className="mt-xs flex flex-wrap items-center gap-2xs"
           >
-            {prompt.actions.map((action) => {
-              const { run, failure } = pressOf(action);
+            {actions.map((action) => {
+              const { run, failure } = pressOf(action, shown);
               return (
                 <AsyncButton
                   key={action.label}

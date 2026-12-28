@@ -24,7 +24,7 @@ export type SyncMarker = "this-browser" | "not-synced";
 interface MarkerFacts {
   /** Signed in, not signing out, against a deployment with a database */
   available: boolean;
-  /** A conflict waits on the person (`PgProjectSync.conflicts`) */
+  /** A conflict waits on the person, over a copy of this account's own */
   conflict: boolean;
   /** This account has a mark for it, readable or not (`PgSyncMark.existsOrThrow`) */
   hasMark: boolean;
@@ -74,6 +74,8 @@ export const syncMarkerOf = async (
     (await PgProjectSync.isAvailable()) ||
     (await PgProjectSync.hasExpiredMarks());
   const hasMark = available && (await PgSyncMark.existsOrThrow(projectId));
+  const conflict = PgProjectSync.conflictFor(projectId);
+  const isForeign = conflict?.kind === "other-account";
   const isClean = async (mark: SyncMark | undefined) => {
     const { snapshotOf } = await snapshot();
     return isCleanAgainst(
@@ -85,8 +87,9 @@ export const syncMarkerOf = async (
   };
   return await decideWith(isClean)({
     available,
-    conflict: !!PgProjectSync.conflictFor(projectId),
-    hasMark,
+    // Another account's copy: a question is up, but nothing here is this account's
+    conflict: !!conflict && !isForeign,
+    hasMark: hasMark && !isForeign,
     mark: hasMark ? (await PgSyncMark.read(projectId)) ?? undefined : undefined,
   });
 };

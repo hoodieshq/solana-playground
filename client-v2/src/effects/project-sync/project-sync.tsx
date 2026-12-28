@@ -1,5 +1,9 @@
 import { PgSession } from "../../features/auth";
 import { PgAccountList } from "../../features/persistence/model/account-list";
+import {
+  asideProjectIds,
+  vacate,
+} from "../../features/persistence/model/aside-records";
 import { report } from "../../features/persistence/model/diagnostics";
 import {
   isWorkspaceListMissing,
@@ -314,6 +318,19 @@ export const projectSync = (): Disposable => {
     }),
   ];
 
+  /** Forget whose copy a deleted workspace held, signed in or not */
+  const vacateDeleted = async () => {
+    try {
+      for (const projectId of await asideProjectIds()) {
+        if (PgExplorer.workspaceNameOf(projectId)) continue;
+        if ((await PgWorkspaceRegistry.lists(projectId)) !== false) continue;
+        await vacate(projectId);
+      }
+    } catch (e) {
+      report("vacate deleted projects", e);
+    }
+  };
+
   /**
    * Tell the server about a workspace deleted here.
    *
@@ -338,6 +355,8 @@ export const projectSync = (): Disposable => {
    * lets Home offer the example to a signed-in account again.
    */
   const settleLocalDeletes = async () => {
+    await vacateDeleted();
+
     // A delete cannot reach the account now. The project comes back on the next
     // sign-in, as after any delete made signed out, and keeps its mark and chat
     if (PgSession.expiredUser) return;
@@ -351,6 +370,9 @@ export const projectSync = (): Disposable => {
         // Listed in the store, or the store cannot say: not deleted, or not
         // known to be
         if ((await PgWorkspaceRegistry.lists(projectId)) !== false) continue;
+        // This account's copy waits to be given back: gone from the list, but
+        // nobody deleted it
+        if (await PgSyncMark.belongsToAnotherAccount(projectId)) continue;
 
         if (!(await PgProjectSync.remove(projectId))) allReached = false;
         await PgSyncMark.remove(projectId);

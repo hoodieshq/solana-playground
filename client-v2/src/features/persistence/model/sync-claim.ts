@@ -119,6 +119,22 @@ export class PgSyncClaim {
     }
   }
 
+  /** Every account holding a claim for a project. Failures throw */
+  static async ownersOf(projectId: string): Promise<string[]> {
+    let owners: string[];
+    try {
+      owners = await PgSyncClaim._owners();
+    } catch (e) {
+      if (isMissing(e)) return [];
+      throw e;
+    }
+    const holding: string[] = [];
+    for (const owner of owners) {
+      if (await PgFs.exists(pathOf(owner, projectId))) holding.push(owner);
+    }
+    return holding;
+  }
+
   private static async _owners(): Promise<string[]> {
     return (await PgFs.readDir(ROOT)).map(decodeURIComponent);
   }

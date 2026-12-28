@@ -32,10 +32,12 @@ import {
   settleConflicts,
   withLocalKeypair,
 } from "./merge";
+import { setAside } from "./project-aside";
 import {
   MAX_PROJECT_BODY_BYTES,
   NO_FILES_REASON,
   projectKindOf,
+  TUTORIAL_ID_PREFIX,
 } from "./project-write.mjs";
 import type { FileHashes, Snapshot } from "./snapshot";
 import { diffFiles, hashFiles, sameUserFiles, snapshotOf } from "./snapshot";
@@ -99,17 +101,14 @@ type PushOptions = {
  *   warned of and never reaches error tracking.
  * - `hiding-account-copy`: the account signed in holds a project under the
  *   same id, a tutorial's, and the leftover is in its way: the user sees the
- *   other account's files, their edits do not sync, and nothing on screen
- *   says why. A known gap, left unfixed because it needs two GitHub accounts
- *   on one browser; reported under its own message so it is visible in
- *   error tracking if it does happen.
+ *   other account's files and their edits do not sync, until they answer
+ *   the banner. Warned of under its own message.
  */
 export type Disowned = "not-uploaded" | "hiding-account-copy";
 
 const DISOWNED_REPORTS: Record<Disowned, string> = {
   "not-uploaded": "another account's project on this browser, not uploaded",
-  "hiding-account-copy":
-    "another account's leftover hides this account's copy (known gap, issue #98)",
+  "hiding-account-copy": "another account's leftover hides this account's copy",
 };
 
 /** A project as `/api/projects` lists it */
@@ -143,7 +142,11 @@ const trimmedName = <T extends ServerProject>(project: T): T =>
  *   one holds work that never got uploaded. Finish the delete, or keep the
  *   work as a project of its own.
  *
- * The last two are not about versions at all -- the server refused the upload
+ * - `other-account`: a tutorial another account on this browser started, whose
+ *   copy holds the id this account needs. Raised for tutorials only: any other
+ *   project's id is its own, so there is nothing to start over.
+ *
+ * The other two are not about versions at all -- the server refused the upload
  * outright, for a reason only the user can clear:
  *
  * - `name-taken`: another live project in this account already holds this
@@ -182,6 +185,11 @@ type Refusal =
       files?: FileConflict[];
     }
   | { kind: "deleted-elsewhere" }
+  | {
+      kind: "other-account";
+      /** Whether this account has a copy of its own, which this one hides */
+      hasOwnCopy: boolean;
+    }
   | { kind: "name-taken" }
   | {
       kind: "too-large";
@@ -205,7 +213,7 @@ export type Conflict = { projectId: string } & Refusal;
  * and stays merged whichever is picked. `resolved` is the user's own content
  * per file, applied only to the copies it was made against (see
  * `mergeWithServer`). `delete-local` and `keep-as-new` answer
- * `deleted-elsewhere`, and `retry` answers both refusals -- the user has gone
+ * `deleted-elsewhere`, `start-over` answers `other-account`, and `retry` answers both refusals -- the user has gone
  * and changed the thing that was wrong, and is saying so.
  */
 export type Resolution =
@@ -213,6 +221,7 @@ export type Resolution =
   | "take-server"
   | "delete-local"
   | "keep-as-new"
+  | "start-over"
   | "retry"
   | { kind: "resolved"; files: ResolvedFiles };
 
@@ -642,10 +651,15 @@ export class PgProjectSync {
 
     // Only reconcile used to ask whose a project was, and the editor's push
     // uploaded the previous user's leftover project into the account signed
-    // in now. Asked only without a mark: one of this account's own settles it.
-    if (!mark && (await PgSyncMark.belongsToAnotherAccount(projectId))) {
-      PgProjectSync.reportDisowned(projectId, "not-uploaded");
+    // in now.
+    if (await PgSyncMark.belongsToAnotherAccount(projectId)) {
+      PgProjectSync.disown(projectId, "not-uploaded");
       return "skipped";
+    }
+    // The leftover went another way (deleted, or given back to its owner), so
+    // the question about it must not hold this account's own project
+    if (PgProjectSync._conflicts.get(projectId)?.kind === "other-account") {
+      PgProjectSync._clear(projectId);
     }
 
     const hashes = await hashFiles(snapshot);
@@ -1119,6 +1133,31 @@ export class PgProjectSync {
     }
 
     return local;
+  }
+
+  /**
+   * Put an account's own copy back into a workspace that held another's.
+   *
+   * Under the caller's sync lock. Pushes are held as an adoption's are: one
+   * already reading the workspace carries the other account's files.
+   *
+   * @param copies.before the other account's files as they were set aside,
+   * unsaved typing included, so none of it reads as typed into `files`
+   */
+  static async putBack(
+    projectId: string,
+    local: string,
+    { before, files }: Record<"before" | "files", Record<string, string>>
+  ) {
+    PgProjectSync.holdPushes();
+    PgProjectSync._bump(projectId);
+    try {
+      await PgExplorer.replaceWorkspaceFiles(local, files);
+      await PgProjectSync._catchUp(local, before, files);
+    } finally {
+      PgProjectSync._bump(projectId);
+      PgProjectSync.releasePushes();
+    }
   }
 
   /**
@@ -1851,6 +1890,33 @@ export class PgProjectSync {
           return true;
         }
 
+        case "start-over": {
+          const userId = PgSession.get()?.id;
+          if (!name || !userId) return false;
+          // Asked again: the leftover may have been given back since
+          if (!(await PgSyncMark.belongsToAnotherAccount(projectId))) {
+            PgProjectSync._clear(projectId);
+            return true;
+          }
+          // Kept first: it may hold work its account never received
+          if (!(await setAside({ userId }, projectId, name))) {
+            report(`resolve ${projectId} as start-over: nothing to keep`, null);
+            return false;
+          }
+          // This account's mark, if it has one, is about a copy that is no
+          // longer here. Left, the next delete event would read it as a
+          // project deleted here and delete it from the account.
+          await PgSyncMark.remove(projectId);
+          await PgSyncBase.clear(projectId);
+          // As a sign-out's removals: this frees the id, and is not the user
+          // deleting a project
+          await PgProjectSync.whileSigningOut(() =>
+            PgExplorer.deleteWorkspace(name)
+          );
+          PgProjectSync._clear(projectId);
+          return true;
+        }
+
         case "retry": {
           if (!name) return false;
           // Cleared before pushing, not after: `push` refuses a project that
@@ -2053,18 +2119,27 @@ export class PgProjectSync {
   }
 
   /**
-   * Report a project left alone as another account's
-   * (`PgSyncMark.belongsToAnotherAccount`), once per project and case per
-   * account: the editor's push meets it every few seconds while the user
-   * types, and reconcile on every switch and refocus.
+   * Leave a project alone as another account's
+   * (`PgSyncMark.belongsToAnotherAccount`): tell the user, for a tutorial, and
+   * warn of it once per project and case per account. The editor's push meets
+   * it every few seconds while the user types, and reconcile on every switch
+   * and refocus.
    */
-  static reportDisowned(projectId: string, why: Disowned) {
+  static disown(projectId: string, why: Disowned) {
+    if (projectId.startsWith(TUTORIAL_ID_PREFIX)) {
+      const up = PgProjectSync._conflicts.get(projectId);
+      // A push knows only that it was refused, reconcile that the account has
+      // a copy too: the fuller question stays up
+      const hasOwnCopy =
+        why === "hiding-account-copy" ||
+        (up?.kind === "other-account" && up.hasOwnCopy);
+      PgProjectSync._raise({ projectId, kind: "other-account", hasOwnCopy });
+    }
+
     const key = `${why}:${projectId}`;
     if (PgProjectSync._disowned.has(key)) return;
     PgProjectSync._disowned.add(key);
-    const what = `sync ${projectId}: ${DISOWNED_REPORTS[why]}`;
-    if (why === "not-uploaded") reportExpected(what);
-    else report(what, null);
+    reportExpected(`sync ${projectId}: ${DISOWNED_REPORTS[why]}`);
   }
 
   /** Sign-out: the account's state goes, the listeners stay */
@@ -2093,7 +2168,7 @@ export class PgProjectSync {
   private static readonly _tails = new Map<string, Promise<void>>();
   /** Rewrites of each project's local files -- see `generationOf` */
   private static readonly _generations = new Map<string, number>();
-  /** `<case>:<projectId>` already reported -- see `reportDisowned` */
+  /** `<case>:<projectId>` already warned of -- see `disown` */
   private static readonly _disowned = new Set<string>();
   /**
    * Projects whose upload a server failure (a 5xx, a 429) has already
@@ -2199,6 +2274,9 @@ const sameQuestion = (a: Conflict, b: Conflict) => {
         ]),
       ]);
     return key(a) === key(b);
+  }
+  if (a.kind === "other-account" && b.kind === "other-account") {
+    return a.hasOwnCopy === b.hasOwnCopy;
   }
   if (a.kind === "too-large" && b.kind === "too-large") {
     return JSON.stringify(a.limit) === JSON.stringify(b.limit);

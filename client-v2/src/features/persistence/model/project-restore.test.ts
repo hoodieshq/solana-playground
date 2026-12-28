@@ -572,10 +572,8 @@ describe("reconcile", () => {
     expect(result.conflicts).toEqual([]);
   });
 
-  it("reports the account's copy hidden behind it, once, under its own message", async () => {
-    // A known gap: the account's own copy is never brought down while the
-    // leftover holds the id. Its own message is what makes it findable in
-    // error tracking; once, because reconcile runs on every switch and refocus.
+  it("says once that the account's copy is hidden behind it, and asks", async () => {
+    // Once, because reconcile runs on every switch and refocus
     await leftTutorial();
     vi.spyOn(PgProjectSync, "push").mockResolvedValue("ok");
     serverHas([project("tut:hello", "alpha", "t9")]);
@@ -585,8 +583,13 @@ describe("reconcile", () => {
     await reconcile();
 
     expect(getFailures().map((f) => f.what)).toEqual([
-      "sync tut:hello: another account's leftover hides this account's copy (known gap, issue #98)",
+      "sync tut:hello: another account's leftover hides this account's copy",
     ]);
+    expect(PgProjectSync.conflictFor("tut:hello")).toEqual({
+      projectId: "tut:hello",
+      kind: "other-account",
+      hasOwnCopy: true,
+    });
   });
 
   it("hands over a tutorial this account started here, under the other's id", async () => {
