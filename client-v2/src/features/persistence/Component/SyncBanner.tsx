@@ -134,8 +134,8 @@ const PROMPTS: { [K in ConflictKind]: Prompt<K> } = {
     variant: "warning",
     message: ({ hasOwnCopy }) =>
       hasOwnCopy
-        ? "Another account started this tutorial in this browser, so your changes here are not saved. Your account has its own copy."
-        : "Another account started this tutorial in this browser, so your progress here is not saved to your account.",
+        ? "Another account started this tutorial in this browser, so your changes here are not saved to your account. Your account has its own copy, and the other one stays in this browser."
+        : "Another account started this tutorial in this browser, so your progress here is not saved to your account. The other account's copy stays in this browser.",
     actions: ({ hasOwnCopy }) =>
       hasOwnCopy
         ? [{ label: "Open my copy", kind: "open-own-copy" }]

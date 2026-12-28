@@ -397,7 +397,7 @@ describe("SyncBanner titles and actions", () => {
   it("says a tutorial another account started is not saved, and offers to start over", async () => {
     await mountOtherAccount(false);
     expect(container.textContent).toContain(
-      "Another account started this tutorial in this browser, so your progress here is not saved to your account."
+      "Another account started this tutorial in this browser, so your progress here is not saved to your account. The other account's copy stays in this browser."
     );
     expect(buttonLabels()).toEqual(["Start over in my account"]);
   });
