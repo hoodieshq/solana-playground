@@ -1,3 +1,5 @@
+import { createLogger } from "@/shared/lib/logger";
+
 import {
   removeConfigFile,
   renameConfigFile,
@@ -5,6 +7,8 @@ import {
 } from "../../../utils/explorer/config-file";
 import { PgFs } from "../../../utils/explorer/fs";
 import { isMissing, report } from "./diagnostics";
+
+const log = createLogger("persistence:aside");
 
 /**
  * Where another account's copy of a project waits, and how it is read.
@@ -64,8 +68,13 @@ const isRecord = (value: unknown): value is AsideRecord =>
   isObject(value.copies) &&
   Object.values(value.copies).every(
     (copy) =>
-      isObject(copy) && typeof copy.name === "string" && isObject(copy.files)
-  );
+      isObject(copy) &&
+      typeof copy.name === "string" &&
+      isObject(copy.files) &&
+      Object.values(copy.files).every((text) => typeof text === "string")
+  ) &&
+  ["string", "undefined"].includes(typeof value.occupant) &&
+  ["boolean", "undefined"].includes(typeof value.rewriting);
 
 /** @returns the parsed record, `undefined` for text that is not one */
 const parse = (raw: string): AsideRecord | undefined => {
@@ -133,7 +142,7 @@ let tail: Promise<unknown> = Promise.resolve();
  * Change a project's record. One at a time in this tab; the caller's sync
  * lock keeps other tabs out. Failures throw, and leave the record as it was.
  */
-export const updateAside =
+export const updateAsideWith =
   (change: (record: AsideRecord) => AsideRecord) =>
   (projectId: string): Promise<void> => {
     const run = tail.then(async () => {
@@ -141,7 +150,12 @@ export const updateAside =
       const changed = change(record);
       if (changed !== record) await writeAside(projectId, changed);
     });
-    tail = run.catch(() => {});
+    tail = run.catch(() => {
+      // The caller has it, through `run`; the next change goes ahead
+      log.debug("a change to copies set aside failed", {
+        context: { projectId },
+      });
+    });
     return run;
   };
 
@@ -193,7 +207,7 @@ export const isForeignTo = async (
  */
 export const occupy = async (projectId: string, userId: string) => {
   try {
-    await updateAside((record) =>
+    await updateAsideWith((record) =>
       Object.keys(record.copies).length ||
       (record.occupant && record.occupant !== userId)
         ? { copies: record.copies, occupant: userId }
@@ -210,7 +224,7 @@ export const occupy = async (projectId: string, userId: string) => {
  */
 export const vacate = async (projectId: string) => {
   try {
-    await updateAside((record) =>
+    await updateAsideWith((record) =>
       record.occupant || record.rewriting ? { copies: record.copies } : record
     )(projectId);
   } catch (e) {

@@ -788,13 +788,18 @@ describe("deleting a workspace here", () => {
       JSON.stringify({ workspaces })
     );
 
+  /** Marks this account holds, by project */
+  const marked = (ids: string[]) => {
+    vi.spyOn(PgSyncMark, "projectIds").mockResolvedValue(ids);
+    vi.spyOn(PgSyncMark, "exists").mockImplementation(async (id) =>
+      ids.includes(id)
+    );
+  };
+
   it("tombstones it on the server and drops its conversation", async () => {
     // `onDidDeleteWorkspace` carries no id, so the deleted project is found by
     // elimination: a mark whose id no longer resolves to a workspace
-    vi.spyOn(PgSyncMark, "projectIds").mockResolvedValue([
-      "tut:hello",
-      "still-here",
-    ]);
+    marked(["tut:hello", "still-here"]);
     vi.spyOn(PgSyncMark, "remove").mockResolvedValue(undefined);
     vi.spyOn(PgExplorer, "workspaceNameOf").mockImplementation((id: string) =>
       id === "still-here" ? "Still Here" : undefined
@@ -868,13 +873,37 @@ describe("deleting a workspace here", () => {
     });
   });
 
+  it("asks again before each delete: another may have settled the project meanwhile", async () => {
+    vi.spyOn(PgSyncMark, "projectIds").mockResolvedValue(["slow", "settled"]);
+    const marks = new Set(["slow", "settled"]);
+    vi.spyOn(PgSyncMark, "exists").mockImplementation(async (id) =>
+      marks.has(id)
+    );
+    vi.spyOn(PgSyncMark, "remove").mockResolvedValue(undefined);
+    vi.spyOn(PgThreadIndex, "forget").mockResolvedValue(true);
+    vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue(undefined);
+    const remove = vi
+      .spyOn(PgProjectSync, "remove")
+      .mockImplementation(async () => {
+        marks.delete("settled");
+        return true;
+      });
+    registered([]);
+
+    effect = projectSync();
+    dispatch(PgExplorer.events.ON_DID_DELETE_WORKSPACE);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(remove.mock.calls).toEqual([["slow"]]);
+  });
+
   it("deletes it as ever where the workspace was the account's own", async () => {
     const { removed } = await bobDeletes({ copies: {}, occupant: "bob" });
     expect(removed).toEqual([["tut:hello"]]);
   });
 
   it("marks the account empty once deleting its last project here leaves none", async () => {
-    vi.spyOn(PgSyncMark, "projectIds").mockResolvedValue(["last"]);
+    marked(["last"]);
     vi.spyOn(PgSyncMark, "remove").mockResolvedValue(undefined);
     vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue(undefined);
     vi.spyOn(PgExplorer, "allWorkspaceNames", "get").mockReturnValue([]);
@@ -891,7 +920,7 @@ describe("deleting a workspace here", () => {
   });
 
   it("keeps the account holding a project this browser never downloaded", async () => {
-    vi.spyOn(PgSyncMark, "projectIds").mockResolvedValue(["last"]);
+    marked(["last"]);
     vi.spyOn(PgSyncMark, "remove").mockResolvedValue(undefined);
     vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue(undefined);
     vi.spyOn(PgExplorer, "allWorkspaceNames", "get").mockReturnValue([]);
@@ -913,7 +942,7 @@ describe("deleting a workspace here", () => {
   });
 
   it("leaves an unread account list unread, whatever is deleted here", async () => {
-    vi.spyOn(PgSyncMark, "projectIds").mockResolvedValue(["local-only"]);
+    marked(["local-only"]);
     vi.spyOn(PgSyncMark, "remove").mockResolvedValue(undefined);
     vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue(undefined);
     vi.spyOn(PgExplorer, "allWorkspaceNames", "get").mockReturnValue([]);
@@ -930,7 +959,7 @@ describe("deleting a workspace here", () => {
   });
 
   it("keeps the account's list as it was when the delete did not reach it", async () => {
-    vi.spyOn(PgSyncMark, "projectIds").mockResolvedValue(["last"]);
+    marked(["last"]);
     vi.spyOn(PgSyncMark, "remove").mockResolvedValue(undefined);
     vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue(undefined);
     vi.spyOn(PgExplorer, "allWorkspaceNames", "get").mockReturnValue([]);
@@ -954,7 +983,7 @@ describe("deleting a workspace here", () => {
       image: undefined,
       login: "t",
     });
-    vi.spyOn(PgSyncMark, "projectIds").mockResolvedValue(["deleted-here"]);
+    marked(["deleted-here"]);
     const markRemove = vi
       .spyOn(PgSyncMark, "remove")
       .mockResolvedValue(undefined);
@@ -973,10 +1002,7 @@ describe("deleting a workspace here", () => {
   it("leaves a project another tab created that this tab has not listed", async () => {
     // Synced from the neighbour, so it has a mark, which every tab shares --
     // and no name here until this tab re-reads the list
-    vi.spyOn(PgSyncMark, "projectIds").mockResolvedValue([
-      "deleted-here",
-      "made-next-door",
-    ]);
+    marked(["deleted-here", "made-next-door"]);
     vi.spyOn(PgSyncMark, "remove").mockResolvedValue(undefined);
     vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue(undefined);
     const remove = vi
@@ -1021,7 +1047,7 @@ describe("deleting a workspace here", () => {
   });
 
   it("deletes nothing when the store cannot say what it lists", async () => {
-    vi.spyOn(PgSyncMark, "projectIds").mockResolvedValue(["unknown"]);
+    marked(["unknown"]);
     vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue(undefined);
     const remove = vi
       .spyOn(PgProjectSync, "remove")

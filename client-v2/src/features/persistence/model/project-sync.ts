@@ -15,7 +15,7 @@ import { timeoutErrorOf, timeoutSignal } from "@/shared/lib/timeout-signal";
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgFs } from "../../../utils/explorer/fs";
 import type { Disposable } from "../../../utils/types";
-import { vacate } from "./aside-records";
+import { readAside, vacate } from "./aside-records";
 import { DELETED_REASON } from "./deleted.mjs";
 import {
   isMissing,
@@ -33,7 +33,7 @@ import {
   settleConflicts,
   withLocalKeypair,
 } from "./merge";
-import { setAside } from "./project-aside";
+import { setAsideFor } from "./project-aside";
 import {
   MAX_PROJECT_BODY_BYTES,
   NO_FILES_REASON,
@@ -1135,28 +1135,29 @@ export class PgProjectSync {
   }
 
   /**
-   * Set another account's copy aside and remove its workspace, so that
-   * `userId` can have the id. Under the caller's sync lock; pushes are held,
+   * Set another account's copy aside and remove its workspace, so that the
+   * account signed in can have the id. Under the caller's sync lock; pushes are held,
    * since one already waiting carries the other account's files.
    *
    * @returns whether the id is free
    */
-  private static async _startOver({
-    userId,
-    projectId,
-    name,
-  }: Record<"userId" | "projectId" | "name", string>): Promise<boolean> {
-    const asked = PgProjectSync._conflicts.get(projectId);
-    const hasOwnCopy = asked?.kind === "other-account" && asked.hasOwnCopy;
-    // Asked before anything goes: offline, the account's copy would not come,
-    // and the tutorial would open as one never started
-    if (hasOwnCopy && !(await PgProjectSync.read(projectId))) return false;
+  private static async _startOver(
+    projectId: string,
+    name: string
+  ): Promise<boolean> {
+    const userId = PgSession.get()?.id;
+    if (!userId) return false;
+    // Asked before anything goes, and not taken from the question, which a
+    // refused push raises without knowing. Offline, the account's copy would
+    // not come, and the tutorial would open as one never started
+    const own = await PgProjectSync.read(projectId);
+    if (!own) return false;
 
     PgProjectSync.holdPushes();
     PgProjectSync._bump(projectId);
     try {
       // Kept first: it may hold work its account never received
-      if (!(await setAside({ userId })({ projectId, name }))) {
+      if (!(await setAsideFor(userId)(projectId, name))) {
         report(
           `resolve ${projectId} as start-over: nothing to keep`,
           new Error("empty workspace")
@@ -1166,11 +1167,14 @@ export class PgProjectSync {
       // This account's mark, if it has one, is about a copy that is no
       // longer here. Left, the next delete event would read it as a
       // project deleted here and delete it from the account.
-      await PgSyncMark.remove(projectId);
-      await PgSyncBase.clear(projectId);
+      // Not where its own copy waits aside, which comes back to it
+      if (!(userId in (await readAside(projectId)).copies)) {
+        await PgSyncMark.remove(projectId);
+        await PgSyncBase.clear(projectId);
+      }
       // What was said over the other account's code. An account with a copy
       // of its own keeps its conversation, which is about that copy
-      if (!hasOwnCopy) await PgThreadIndex.forget(projectId);
+      if (own === "gone") await PgThreadIndex.forget(projectId);
       // As a sign-out's removals: this frees the id, and is not the user
       // deleting a project
       await PgProjectSync.whileSigningOut(() =>
@@ -1191,16 +1195,13 @@ export class PgProjectSync {
    * Under the caller's sync lock. Pushes are held as an adoption's are: one
    * already reading the workspace carries the other account's files.
    *
-   * @param copies.before what the workspace held, all of it in the record of
-   * copies set aside, unsaved typing included, so that none of it reads as
-   * typed into `files`
+   * @param before what the workspace held, all of it in the record of copies
+   * set aside, unsaved typing included, so that none of it reads as typed
+   * into `files`
    */
-  static putBack =
-    ({ projectId, local }: Record<"projectId" | "local", string>) =>
-    async ({
-      before,
-      files,
-    }: Record<"before" | "files", Record<string, string>>) => {
+  static putBackWith =
+    (before: Record<string, string>, files: Record<string, string>) =>
+    async (projectId: string, local: string) => {
       PgProjectSync.holdPushes();
       PgProjectSync._bump(projectId);
       try {
@@ -1943,14 +1944,13 @@ export class PgProjectSync {
         }
 
         case "start-over": {
-          const userId = PgSession.get()?.id;
-          if (!name || !userId) return false;
+          if (!name) return false;
           // Asked again: the leftover may have been given back since
           if (!(await PgSyncMark.belongsToAnotherAccount(projectId))) {
             PgProjectSync._clear(projectId);
             return true;
           }
-          return await PgProjectSync._startOver({ userId, projectId, name });
+          return await PgProjectSync._startOver(projectId, name);
         }
 
         case "retry": {

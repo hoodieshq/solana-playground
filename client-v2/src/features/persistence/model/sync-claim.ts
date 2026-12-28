@@ -25,7 +25,8 @@ const pathOf = (userId: string, projectId: string) =>
 const projectIdOf = (fileName: string) =>
   decodeURIComponent(fileName.slice(0, -SUFFIX.length));
 
-const currentUserId = () => PgSession.get()?.id ?? null;
+/** The account signed in now, whose claims these methods keep */
+export const currentUserId = () => PgSession.get()?.id ?? null;
 
 /**
  * Which account created a workspace on this browser, until its first upload.
@@ -36,20 +37,16 @@ const currentUserId = () => PgSession.get()?.id ?? null;
  * into this one -- but it equally fits this account starting the same
  * tutorial after the other one released its copy. The claim tells the two
  * apart. `PgSyncMark` drops it whenever it writes or removes this account's
- * mark, and `settleLocalDeletes` once the workspace is gone, so a claim does
- * not outlive the workspace it was made for. The exception is a copy set aside
- * (`project-aside`): its account's claim stays, since the copy comes back.
+ * mark, and `settleLocalDeletes` once the workspace is gone. "Start over"
+ * removes a workspace without that, so a claim can outlive one whose copy was
+ * set aside (`project-aside`) until the next delete; giving the copy back
+ * claims it again.
  *
  * Only a workspace created while signed in is claimed. One created signed
  * out, under an id another account synced here, stays unuploaded: nothing on
  * this browser can say whose it is.
  */
 export class PgSyncClaim {
-  /** The account signed in now, whose claims these methods keep */
-  static get accountId(): string | undefined {
-    return PgSession.get()?.id;
-  }
-
   /** @returns whether the claim was stored */
   static async claim(projectId: string): Promise<boolean> {
     const userId = currentUserId();
@@ -129,7 +126,7 @@ export class PgSyncClaim {
   }
 
   /** Every account holding a claim for a project. Failures throw */
-  static async ownersOf(projectId: string): Promise<string[]> {
+  static async readOwnersOf(projectId: string): Promise<string[]> {
     let owners: string[];
     try {
       owners = await PgSyncClaim._owners();

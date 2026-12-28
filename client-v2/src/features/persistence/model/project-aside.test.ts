@@ -5,6 +5,7 @@ import { PgFs } from "../../../utils/explorer/fs";
 import { PgWorkspace } from "../../../utils/explorer/workspace";
 import { isForeignTo, occupy, readAside, vacate } from "./aside-records";
 import { clearFailures, getFailures } from "./diagnostics";
+import { settleGoneWorkspace } from "./project-aside";
 import { reconcile, releaseLocalProjects } from "./project-restore";
 import type { ServerProject } from "./project-sync";
 import { PgProjectSync } from "./project-sync";
@@ -283,10 +284,11 @@ describe("a tutorial another account left here", () => {
     expect(release).toHaveBeenCalledTimes(hold.mock.calls.length);
   });
 
-  it("stays when the folder tree cannot be saved", async () => {
+  it("stays while the folder tree cannot be saved, however often it is tried", async () => {
     await leftByAda();
     vi.spyOn(PgFs, "flush").mockRejectedValue(new Error("Quota"));
 
+    expect(await startOver()).toBe(false);
     expect(await startOver()).toBe(false);
 
     expect(here()).toBe("ada 2");
@@ -328,7 +330,6 @@ describe("a tutorial another account left here", () => {
     const forget = vi.spyOn(PgThreadIndex, "forget").mockResolvedValue(true);
     await leftByAda();
     account([row], "bob's own");
-    await reconcile();
     await startOver();
     expect(forget).not.toHaveBeenCalled();
 
@@ -595,13 +596,28 @@ describe("giving the copy back", () => {
     await bobStartedOver();
     signIn("ada");
     await reconcile();
-    // The tab closed between removing ada's workspace and saying so
+    // Bob deleted it, and the tab closed before that was said
+    signIn("bob");
+    await agreedOn("bob 1");
     store().delete(`/${NAME}/${LIB}`);
     list = {};
     register();
-    signIn("cy");
+    // Bob has a copy waiting: his mark stays for it
+    await settleGoneWorkspace(TUT);
+    expect(await PgSyncMark.exists(TUT)).toBe(true);
+    expect((await readAside(TUT)).occupant).toBeUndefined();
+  });
+
+  it("drops a mark about a copy that was not in the deleted workspace", async () => {
+    signIn("bob");
+    await agreedOn("bob 1");
+    await occupyAfterRecord("ada");
+    register();
+    // The row does not come down, which is what would replace the mark
+    account([], "");
     await reconcile();
 
+    expect(await PgSyncMark.exists(TUT)).toBe(false);
     expect((await readAside(TUT)).occupant).toBeUndefined();
   });
 

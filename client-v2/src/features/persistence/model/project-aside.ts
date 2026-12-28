@@ -3,13 +3,17 @@ import { PgFs } from "../../../utils/explorer/fs";
 import {
   type AsideCopy,
   type AsideRecord,
+  isForeignTo,
   readAside,
   unknownOwner,
-  updateAside,
+  updateAsideWith,
+  vacate,
 } from "./aside-records";
+import { sameFiles } from "./merge";
 import type { FileHashes } from "./snapshot";
 import { hashFiles, sameUserFiles, snapshotOf } from "./snapshot";
-import { PgSyncClaim } from "./sync-claim";
+import { PgSyncBase } from "./sync-base";
+import { currentUserId, PgSyncClaim } from "./sync-claim";
 import { PgSyncMark } from "./sync-mark";
 
 /**
@@ -32,22 +36,22 @@ const ownerOf = async ({
 }): Promise<string> => {
   const owners = [
     ...new Set([
-      ...(await PgSyncMark.ownersOf(projectId)),
-      ...(await PgSyncClaim.ownersOf(projectId)),
+      ...(await PgSyncMark.readOwnersOf(projectId)),
+      ...(await PgSyncClaim.readOwnersOf(projectId)),
     ]),
   ].filter((owner) => owner !== userId);
   if (owners.length === 1) return owners[0];
 
   const matching: string[] = [];
   for (const owner of owners) {
-    const agreed = await PgSyncMark.filesOf(owner, projectId);
+    const agreed = await PgSyncMark.readFilesOf(owner, projectId);
     if (agreed && sameUserFiles(agreed, hashes)) matching.push(owner);
   }
   return matching.length === 1 ? matching[0] : unknownOwner();
 };
 
 /** A workspace's files, with typing the editor has not saved yet */
-const copyOf = async (name: string): Promise<AsideCopy> => {
+const readCopyOf = async (name: string): Promise<AsideCopy> => {
   const { files } = await snapshotOf(name);
   const buffers = PgExplorer.editorBuffers;
   return {
@@ -66,11 +70,6 @@ const isKept = ({ files }: AsideCopy, { copies }: AsideRecord) =>
   Object.entries(files).every(([path, text]) =>
     Object.values(copies).some((kept) => kept.files[path] === text)
   );
-
-const sameCopy = (a: AsideCopy, b: AsideCopy | undefined) =>
-  !!b &&
-  Object.keys(a.files).length === Object.keys(b.files).length &&
-  Object.entries(a.files).every(([path, text]) => b.files[path] === text);
 
 /** The owner to file a workspace's copy under, as `userId` sets it aside */
 const ownerToFile = async (
@@ -100,25 +99,29 @@ const ownerToFile = async (
  * workspace with none, which is one read mid-rewrite. Throws when the copy
  * could not be stored
  */
-export const setAside =
-  ({ userId }: { userId: string }) =>
-  async ({
-    projectId,
-    name,
-  }: {
-    projectId: string;
-    name: string;
-  }): Promise<Record<string, string> | undefined> => {
-    const copy = await copyOf(name);
+export const setAsideFor =
+  (userId: string) =>
+  async (
+    projectId: string,
+    name: string
+  ): Promise<Record<string, string> | undefined> => {
+    const copy = await readCopyOf(name);
     const record = await readAside(projectId);
-    // An earlier try got this far: nothing was written here since
     const { occupant, rewriting, copies } = record;
-    if (rewriting && isKept(copy, record)) return copy.files;
+    const kept = occupant && copies[occupant];
+    if (
+      (rewriting && isKept(copy, record)) ||
+      (kept && sameFiles(copy.files, kept.files))
+    ) {
+      // An earlier try got this far, and nothing was written here since. Its
+      // own save of the folder tree may be what failed
+      await PgFs.flush();
+      return copy.files;
+    }
     if (!Object.keys(copy.files).length) return undefined;
-    if (occupant && sameCopy(copy, copies[occupant])) return copy.files;
 
     const owner = await ownerToFile({ userId, projectId, copy }, record);
-    await updateAside((current) => ({
+    await updateAsideWith((current) => ({
       ...current,
       copies: { ...current.copies, [owner]: copy },
       occupant: owner,
@@ -126,8 +129,31 @@ export const setAside =
     // The caller removes the only other copy next, so this one has to be on
     // disk: `writeConfigFile` only logs a folder tree that was not saved
     await PgFs.flush();
-    if (!sameCopy(copy, (await readAside(projectId)).copies[owner])) {
+    const landed = (await readAside(projectId)).copies[owner];
+    if (!landed || !sameFiles(copy.files, landed.files)) {
       throw new Error(`the copy set aside of ${projectId} did not land`);
     }
     return copy.files;
   };
+
+/**
+ * Forget whose files a workspace held, now that it is gone.
+ *
+ * Where they were another account's, the mark of the one signed in goes
+ * first. It is about a copy that was not in the workspace, and with nothing
+ * left to say so, the next delete event would read it as this account's
+ * project deleted here, and delete it from the account. Kept where this
+ * account's copy waits aside: it needs its mark when it returns.
+ */
+export const settleGoneWorkspace = async (projectId: string) => {
+  const userId = currentUserId();
+  const { copies } = await readAside(projectId);
+  if (userId && !(userId in copies) && (await isForeignTo(userId, projectId))) {
+    await PgSyncMark.remove(projectId);
+    if (await PgSyncMark.exists(projectId)) {
+      throw new Error(`the mark of ${projectId} was not removed`);
+    }
+    await PgSyncBase.clear(projectId);
+  }
+  await vacate(projectId);
+};

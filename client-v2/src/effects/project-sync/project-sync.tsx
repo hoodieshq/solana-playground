@@ -3,10 +3,9 @@ import { PgAccountList } from "../../features/persistence/model/account-list";
 import {
   asideProjectIds,
   occupy,
-  readAside,
-  vacate,
 } from "../../features/persistence/model/aside-records";
 import { report } from "../../features/persistence/model/diagnostics";
+import { settleGoneWorkspace } from "../../features/persistence/model/project-aside";
 import {
   isWorkspaceListMissing,
   reconcile,
@@ -322,35 +321,18 @@ export const projectSync = (): Disposable => {
   ];
 
   const claimCreated = async (projectId: string) => {
-    const userId = PgSyncClaim.accountId;
+    const userId = PgSession.get()?.id;
     // Not behind the lock: the first push asks for the claim
     await PgSyncClaim.claim(projectId);
     if (userId) await withSyncLock(() => occupy(projectId, userId));
   };
 
-  /**
-   * Forget whose copy a deleted workspace held, signed in or not.
-   *
-   * Where it was another account's, this account's mark goes first. It is
-   * about a copy that was not in the workspace, and with nothing left to say
-   * so, `settleLocalDeletes` would delete that copy from the account. Kept
-   * where this account's copy waits aside: it needs its mark when it returns.
-   */
-  const vacateDeleted = async () => {
-    const userId = PgSyncClaim.accountId;
+  /** Forget whose copy a deleted workspace held, signed in or not */
+  const settleAsideRecords = async () => {
     for (const projectId of await asideProjectIds()) {
       if (PgExplorer.workspaceNameOf(projectId)) continue;
       if ((await PgWorkspaceRegistry.lists(projectId)) !== false) continue;
-      const { copies } = await readAside(projectId);
-      if (
-        userId &&
-        !(userId in copies) &&
-        (await PgSyncMark.belongsToAnotherAccount(projectId))
-      ) {
-        await PgSyncMark.remove(projectId);
-        await PgSyncBase.clear(projectId);
-      }
-      await vacate(projectId);
+      await settleGoneWorkspace(projectId);
     }
   };
 
@@ -379,10 +361,10 @@ export const projectSync = (): Disposable => {
    */
   const settleLocalDeletes = async () => {
     try {
-      await withSyncLock(vacateDeleted);
+      await withSyncLock(settleAsideRecords);
     } catch (e) {
       // Nothing below can tell this account's project from another's then
-      report("vacate deleted projects", e);
+      report("settle copies set aside", e);
       return;
     }
 
@@ -402,6 +384,8 @@ export const projectSync = (): Disposable => {
         // This account's copy waits to be given back: gone from the list, but
         // nobody deleted it
         if (await PgSyncMark.belongsToAnotherAccount(projectId)) continue;
+        // Gone since the list was read: a pass or another delete settled it
+        if (!(await PgSyncMark.exists(projectId))) continue;
 
         if (!(await PgProjectSync.remove(projectId))) allReached = false;
         await PgSyncMark.remove(projectId);

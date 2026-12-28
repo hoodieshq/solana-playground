@@ -6,11 +6,11 @@ import {
   isForeignTo,
   occupy,
   readAside,
-  updateAside,
+  updateAsideWith,
   vacate,
 } from "./aside-records";
 import { report } from "./diagnostics";
-import { setAside } from "./project-aside";
+import { setAsideFor, settleGoneWorkspace } from "./project-aside";
 import type { Conflict, ServerProject } from "./project-sync";
 import {
   freeName,
@@ -26,7 +26,7 @@ import {
   SYNCED_WORKSPACE_FILES,
 } from "./snapshot";
 import { PgSyncBase } from "./sync-base";
-import { PgSyncClaim } from "./sync-claim";
+import { currentUserId, PgSyncClaim } from "./sync-claim";
 import { withSyncLock } from "./sync-lock";
 import type { SyncMark } from "./sync-mark";
 import { PgSyncMark } from "./sync-mark";
@@ -421,7 +421,9 @@ const passUnlocked = async (): Promise<SyncResult> => {
 
   // Deletes first: a holder deleted on the other device frees its name for
   // a stand-in in the same pass
-  await settleDeletes({ serverIds, foreign }, result);
+  // The workspace is another account's copy, or this account's waits aside:
+  // neither is a project gone from both sides, or one to delete here
+  await settleDeletes(new Set([...serverIds, ...foreign]), result);
   if (result.stoodDown) return result;
   await settleSteppedNames(server);
   await pushNeverSynced(serverIds, result);
@@ -449,9 +451,10 @@ const giveBackCopies = async (
   result: SyncResult
 ): Promise<Set<string> | undefined> => {
   const foreign = new Set<string>();
-  const userId = PgSyncClaim.accountId;
+  const userId = currentUserId();
   if (!userId) return foreign;
 
+  const giveBack = giveBackWith(userId, result);
   let ids: string[];
   try {
     ids = await asideProjectIds();
@@ -471,9 +474,9 @@ const giveBackCopies = async (
         !PgExplorer.workspaceNameOf(id) &&
         (await PgWorkspaceRegistry.lists(id)) === false
       ) {
-        await vacate(id);
+        await settleGoneWorkspace(id);
       }
-      await giveBack({ userId, projectId: id }, result);
+      await giveBack(id);
     } catch (e) {
       report(`give back ${id}`, e);
     }
@@ -482,47 +485,42 @@ const giveBackCopies = async (
   return foreign;
 };
 
-const giveBack = async (
-  { userId, projectId }: Record<"userId" | "projectId", string>,
-  result: SyncResult
-) => {
-  const mine = (await readAside(projectId)).copies[userId];
-  if (!mine) return;
+const giveBackWith =
+  (userId: string, result: SyncResult) => async (projectId: string) => {
+    const mine = (await readAside(projectId)).copies[userId];
+    if (!mine) return;
 
-  const local = PgExplorer.workspaceNameOf(projectId);
-  const before = local
-    ? await setAside({ userId })({ projectId, name: local })
-    : {};
-  // Read mid-rewrite: replaced now, what it holds would be lost
-  if (!before) throw new Error("the workspace read as empty");
+    const local = PgExplorer.workspaceNameOf(projectId);
+    const before = local ? await setAsideFor(userId)(projectId, local) : {};
+    // Read mid-rewrite: replaced now, what it holds would be lost
+    if (!before) throw new Error("the workspace read as empty");
 
-  // Before the first write to the workspace, so that a pass that dies during
-  // it is known by the next one, which would take the files for work
-  await updateAside((record) => ({ ...record, rewriting: true }))(projectId);
-  if (local) {
-    await PgProjectSync.putBack({ projectId, local })({
-      before,
-      files: mine.files,
-    });
-    result.replaced.push(local);
-  } else {
-    result.imported.push(await importCopy(projectId, mine));
-  }
+    // Before the first write to the workspace, so that a pass that dies during
+    // it is known by the next one, which would take the files for work
+    await updateAsideWith((record) => ({ ...record, rewriting: true }))(
+      projectId
+    );
+    if (local) {
+      await PgProjectSync.putBackWith(before, mine.files)(projectId, local);
+      result.replaced.push(local);
+    } else {
+      result.imported.push(await importCopy(projectId, mine));
+    }
 
-  if (await PgSyncMark.exists(projectId)) {
-    await PgSyncMark.markDirty(projectId);
-  } else if (!(await PgSyncClaim.claim(projectId))) {
-    // With no mark, only a claim can say it is this account's: the other one
-    // may have a mark for the id by now. The next pass tries again
-    throw new Error("the claim was not stored");
-  }
+    if (await PgSyncMark.exists(projectId)) {
+      await PgSyncMark.markDirty(projectId);
+    } else if (!(await PgSyncClaim.claim(projectId))) {
+      // With no mark, only a claim can say it is this account's: the other one
+      // may have a mark for the id by now. The next pass tries again
+      throw new Error("the claim was not stored");
+    }
 
-  await updateAside(({ copies }) => {
-    const { [userId]: _given, ...rest } = copies;
-    return { copies: rest, occupant: userId };
-  })(projectId);
-  PgProjectSync.settleOtherAccount(projectId);
-};
+    await updateAsideWith(({ copies }) => {
+      const { [userId]: _given, ...rest } = copies;
+      return { copies: rest, occupant: userId };
+    })(projectId);
+    PgProjectSync.settleOtherAccount(projectId);
+  };
 
 /** Make a workspace of a copy set aside. @returns the workspace's name */
 const importCopy = async (
@@ -743,7 +741,7 @@ const importFresh = async (
   });
   // A tutorial restarted under the same id must not inherit an old base
   await PgSyncBase.clear(projectId);
-  const userId = PgSyncClaim.accountId;
+  const userId = currentUserId();
   if (userId) await occupy(projectId, userId);
 
   return name;
@@ -757,14 +755,11 @@ const importFresh = async (
  * like absence without one.
  */
 const settleDeletes = async (
-  { serverIds, foreign }: Record<"serverIds" | "foreign", ReadonlySet<string>>,
+  accountedFor: ReadonlySet<string>,
   result: SyncResult
 ) => {
   for (const projectId of await PgSyncMark.projectIds()) {
-    if (serverIds.has(projectId)) continue;
-    // The workspace is another account's copy, or this account's waits aside:
-    // neither is a project gone from both sides, or one to delete here
-    if (foreign.has(projectId)) continue;
+    if (accountedFor.has(projectId)) continue;
     // A link opened while this awaited: every project is now missing from
     // the explorer's list, and would read as gone from both sides
     if (isWorkspaceListMissing()) {

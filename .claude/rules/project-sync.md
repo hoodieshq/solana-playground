@@ -91,7 +91,7 @@ when a session reads a file matching the `paths` in the frontmatter.
   tutorial started after another account's copy was released never uploads.
   `PgSyncMark.write`/`remove` drop the claim, and `settleLocalDeletes` drops
   a deleted workspace's for every account, signed in or not, so no claim
-  outlives its workspace, except that of an account whose copy waits aside.
+  outlives its workspace past the next delete.
 - **Projects are stored one row per file** (`project_files`). A `jsonb`
   snapshot was rewritten whole on every save: ~55x the WAL of a row per file
   for a one-file edit. `PUT /api/projects` takes either `files` (whole set;
@@ -323,7 +323,8 @@ when a session reads a file matching the `paths` in the frontmatter.
   write must not take the panel down. Every failure still goes through
   `model/diagnostics.ts`, which logs each one under `persistence:diagnostics`
   with `report: true`, so the failure reaches Sentry once a DSN is configured.
-  Three exceptions are recorded and warned of, never reported: a sync
+  Four exceptions are recorded and warned of, never reported: another
+  account's leftover left alone (`reportExpected`); a sync
   route's 401 (`reportRefused`), since `PgSession.fetchAuthed` has the session
   read again outside a sign-out or a deletion, and either the account row says it ended or, when a route goes on
   refusing a user the read still finds, that is reported once -- except the thread
@@ -375,7 +376,7 @@ when a session reads a file matching the `paths` in the frontmatter.
   leaves one account's files looking like the other's work (`isForeignTo`).
   Every path that uploads, adopts or deletes by a mark skips such a project.
 - **A deleted workspace that held another account's copy takes this account's
-  mark with it** (`vacateDeleted`), before the record forgets whose it was. A
+  mark with it** (`settleGoneWorkspace`), before the record forgets whose it was. A
   mark left behind reads as this account's project deleted here.
 - **A copy nobody can be named for is kept under `~unknown:` and given to no
   account**: several marks and no single match, an account that already has a

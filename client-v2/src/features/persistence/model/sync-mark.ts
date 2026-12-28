@@ -423,7 +423,7 @@ export class PgSyncMark {
     const userId = currentUserId();
 
     try {
-      const owners = await PgSyncMark.ownersOf(projectId);
+      const owners = await PgSyncMark.readOwnersOf(projectId);
       return owners.some((owner) => owner !== userId);
     } catch (e) {
       report(`owners of ${projectId}`, e);
@@ -432,7 +432,7 @@ export class PgSyncMark {
   }
 
   /** Every account holding a mark for a project. Failures throw */
-  static async ownersOf(projectId: string): Promise<string[]> {
+  static async readOwnersOf(projectId: string): Promise<string[]> {
     let owners: string[];
     try {
       owners = (await PgFs.readDir(ROOT)).map(decodeURIComponent);
@@ -448,7 +448,7 @@ export class PgSyncMark {
   }
 
   /** The files an account last agreed on, `undefined` when its mark has none */
-  static async filesOf(
+  static async readFilesOf(
     userId: string,
     projectId: string
   ): Promise<FileHashes | undefined> {
