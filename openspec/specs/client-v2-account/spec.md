@@ -162,7 +162,7 @@ the row's actions while the row is hovered or focused, as the pin does.
 
 ### Requirement: A tutorial another account started here can be started over
 
-A tutorial has the same id in every account. Where the browser holds another account's copy of one, the client SHALL NOT upload it, SHALL say over the workspace that the work is not saved to this account, and SHALL offer one action: "Start over in my account", or "Open my copy" when the account holds the tutorial itself. The action SHALL keep the other account's copy in the browser, unsaved typing included, before it removes the workspace; a copy that cannot be kept leaves the workspace and the question as they were. The next time the other account signs in on the browser, its copy SHALL come back, and what the workspace held meanwhile SHALL be kept for the account it belongs to. A copy whose owner cannot be told SHALL be kept and given to no account.
+A tutorial has the same id in every account. Where the browser holds another account's copy of one, the client SHALL NOT upload it, SHALL say over the workspace that the work is not saved to this account, and SHALL offer one action: "Start over in my account", or "Open my copy" when the account holds the tutorial itself. The action SHALL keep the other account's copy in the browser, unsaved typing included, before it removes the workspace; a copy that cannot be kept leaves the workspace and the question as they were. The next time the other account signs in on the browser, its copy SHALL come back, and what the workspace held meanwhile SHALL be kept for the account it belongs to. A copy whose owner cannot be told, or whose owner already has one kept, SHALL be kept and given to no account. Deleting a workspace that holds another account's copy SHALL NOT delete this account's own copy from the account.
 
 #### Scenario: The second account starts over
 
@@ -178,6 +178,11 @@ A tutorial has the same id in every account. Where the browser holds another acc
 
 - **WHEN** account A signs in again on the browser
 - **THEN** its copy is back with the work that had not uploaded, and none of B's work reaches A
+
+#### Scenario: The second account deletes the other one's copy
+
+- **WHEN** account B holds the tutorial and deletes the workspace that holds A's copy
+- **THEN** B's copy stays in the account and comes down on the next pass
 
 ### Requirement: An upload that did not get through is tried again
 

@@ -11,6 +11,7 @@ import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgTutorial } from "../../../utils/tutorial";
 import { PgView } from "../../../utils/view";
 import { RenameWorkspace } from "../../../views/sidebar/explorer/Component/Modals/RenameWorkspace";
+import { tutorialProjectId } from "../model/project-id";
 import { reconcile } from "../model/project-restore";
 import type { Conflict, ConflictKind, Resolution } from "../model/project-sync";
 import { PgProjectSync } from "../model/project-sync";
@@ -79,7 +80,10 @@ const divergentMessage = (conflict: Conflict) => {
  * start a tutorial again in this account (`startOver`)
  */
 type Action = { label: string } & (
-  | { kind: "answer"; resolution: Extract<Resolution, string> }
+  | {
+      kind: "answer";
+      resolution: Exclude<Extract<Resolution, string>, "start-over">;
+    }
   | { kind: "rename" }
   | { kind: "start-over" }
 );
@@ -123,7 +127,7 @@ const PROMPTS: { [K in ConflictKind]: Prompt<K> } = {
     ],
   },
   // Another account's copy of a tutorial holds the id this account needs. The
-  // copy is kept for that account, so the answer asks for no confirmation
+  // copy is kept on this device, so the answer asks for no confirmation
   "other-account": {
     title: "Not saved to your account",
     variant: "warning",
@@ -183,14 +187,22 @@ const promptFor = (conflict: Conflict) =>
  * account has it: the account's own copy, once the pass has brought it down,
  * or the tutorial from its beginning.
  */
-const startOver = async (projectId: string) => {
-  const name = PgExplorer.workspaceNameOf(projectId);
-  if (!name) return;
+const startOver = async (projectId: string, hasOwnCopy: boolean) => {
+  // By the id: the other account may have renamed its workspace
+  const name = PgTutorial.all.find(
+    (tutorial) => tutorialProjectId(tutorial.name) === projectId
+  )?.name;
+  if (!name) throw new Error(`start over ${projectId}: no such tutorial`);
   if (!(await PgProjectSync.resolve(projectId, "start-over"))) {
     throw new Error(`start over ${projectId}: the copy here was not set aside`);
   }
   await reconcile();
-  await PgTutorial.open(name);
+  const local = PgExplorer.workspaceNameOf(projectId);
+  // Opened now, the tutorial would look as if this account never started it
+  if (hasOwnCopy && !local) {
+    throw new Error(`start over ${projectId}: the account's copy did not come`);
+  }
+  await PgTutorial.open(local ?? name);
 };
 
 /**
@@ -268,7 +280,7 @@ const SyncBanner = () => {
   };
 
   /** What pressing `action` does, and what a failure says did not happen */
-  const pressOf = (action: Action, { projectId }: Conflict) => {
+  const pressOf = (action: Action, about: Conflict) => {
     switch (action.kind) {
       case "rename":
         return {
@@ -277,7 +289,11 @@ const SyncBanner = () => {
         };
       case "start-over":
         return {
-          run: () => startOver(projectId),
+          run: () =>
+            startOver(
+              about.projectId,
+              about.kind === "other-account" && about.hasOwnCopy
+            ),
           failure: "start the tutorial over",
         };
       case "answer":

@@ -18,6 +18,7 @@ import { requireFor } from "@/test-utils/require-for";
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgFs } from "../../../utils/explorer/fs";
 import { PgWorkspace } from "../../../utils/explorer/workspace";
+import type { AsideRecord } from "./aside-records";
 import { clearFailures, getFailures } from "./diagnostics";
 import { PgProjectSync } from "./project-sync";
 import { MAX_PROJECT_BODY_BYTES } from "./project-write.mjs";
@@ -1580,6 +1581,12 @@ describe("a project another account left in this browser", () => {
     await agreedOn(projectId, "Alpha", files);
   };
 
+  const asideRecord = (projectId: string, record: AsideRecord) =>
+    (PgFs as unknown as { __files: Map<string, string> }).__files.set(
+      `/.config/projects-aside/${encodeURIComponent(projectId)}.json`,
+      JSON.stringify(record)
+    );
+
   const skipsFor = (projectId: string) =>
     getFailures().filter((f) => f.what.includes(projectId));
 
@@ -1624,6 +1631,41 @@ describe("a project another account left in this browser", () => {
     } finally {
       resetLogger();
     }
+  });
+
+  it("is not uploaded over this account's own mark while the record says whose it is", async () => {
+    await syncedBy("u2", "tut:hello");
+    await signedIn();
+    await agreedOn("tut:hello", "Alpha", { "src/lib.rs": "mine" });
+    asideRecord("tut:hello", { copies: {}, occupant: "u2" });
+
+    expect(await PgProjectSync.push("tut:hello", { files }, "Alpha")).toBe(
+      "skipped"
+    );
+    expect(putCalls()).toEqual([]);
+  });
+
+  it("is not uploaded while this account's own copy waits aside", async () => {
+    await signedIn();
+    await agreedOn("tut:hello", "Alpha", { "src/lib.rs": "mine" });
+    asideRecord("tut:hello", {
+      copies: { u1: { name: "Alpha", files } },
+    });
+
+    expect(await PgProjectSync.push("tut:hello", { files }, "Alpha")).toBe(
+      "skipped"
+    );
+    expect(putCalls()).toEqual([]);
+  });
+
+  it("stops holding the id's uploads once the leftover is gone", async () => {
+    await signedIn();
+    PgProjectSync.disown("tut:hello", "not-uploaded");
+
+    expect(await PgProjectSync.push("tut:hello", { files }, "Alpha")).toBe(
+      "ok"
+    );
+    expect(PgProjectSync.conflictFor("tut:hello")).toBeNull();
   });
 
   it("still uploads a project both accounts have synced", async () => {

@@ -16,7 +16,8 @@ const snapshot = () => import("./snapshot");
  * a marker only when it is not in the account"). `this-browser`: the account
  * has no record of it from here. `not-synced`: the account holds the project
  * but not this browser's latest work, or a conflict waits on the person. No
- * marker is the account holding what this browser holds.
+ * marker is the account holding what this browser holds. Another account's
+ * copy of a tutorial reads `this-browser` too, though a question is up over it.
  */
 export type SyncMarker = "this-browser" | "not-synced";
 

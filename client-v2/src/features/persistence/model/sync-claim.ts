@@ -36,8 +36,9 @@ const currentUserId = () => PgSession.get()?.id ?? null;
  * into this one -- but it equally fits this account starting the same
  * tutorial after the other one released its copy. The claim tells the two
  * apart. `PgSyncMark` drops it whenever it writes or removes this account's
- * mark, and `settleLocalDeletes` once the workspace is gone, so a claim never
- * outlives the workspace it was made for.
+ * mark, and `settleLocalDeletes` once the workspace is gone, so a claim does
+ * not outlive the workspace it was made for. The exception is a copy set aside
+ * (`project-aside`): its account's claim stays, since the copy comes back.
  *
  * Only a workspace created while signed in is claimed. One created signed
  * out, under an id another account synced here, stays unuploaded: nothing on
@@ -49,14 +50,17 @@ export class PgSyncClaim {
     return PgSession.get()?.id;
   }
 
-  static async claim(projectId: string) {
+  /** @returns whether the claim was stored */
+  static async claim(projectId: string): Promise<boolean> {
     const userId = currentUserId();
-    if (!userId) return;
+    if (!userId) return false;
 
     try {
       await writeConfigFile(pathOf(userId, projectId), "{}");
+      return true;
     } catch (e) {
       report(`claim ${projectId}`, e);
+      return false;
     }
   }
 

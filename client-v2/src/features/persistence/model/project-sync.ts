@@ -15,6 +15,7 @@ import { timeoutErrorOf, timeoutSignal } from "@/shared/lib/timeout-signal";
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgFs } from "../../../utils/explorer/fs";
 import type { Disposable } from "../../../utils/types";
+import { vacate } from "./aside-records";
 import { DELETED_REASON } from "./deleted.mjs";
 import {
   isMissing,
@@ -213,8 +214,8 @@ export type Conflict = { projectId: string } & Refusal;
  * and stays merged whichever is picked. `resolved` is the user's own content
  * per file, applied only to the copies it was made against (see
  * `mergeWithServer`). `delete-local` and `keep-as-new` answer
- * `deleted-elsewhere`, `start-over` answers `other-account`, and `retry` answers both refusals -- the user has gone
- * and changed the thing that was wrong, and is saying so.
+ * `deleted-elsewhere`, `start-over` answers `other-account`, and `retry`
+ * answers both refusals -- the user has gone and changed the thing that was wrong, and is saying so.
  */
 export type Resolution =
   | "keep-local"
@@ -658,9 +659,7 @@ export class PgProjectSync {
     }
     // The leftover went another way (deleted, or given back to its owner), so
     // the question about it must not hold this account's own project
-    if (PgProjectSync._conflicts.get(projectId)?.kind === "other-account") {
-      PgProjectSync._clear(projectId);
-    }
+    PgProjectSync.settleOtherAccount(projectId);
 
     const hashes = await hashFiles(snapshot);
     const localName = name ?? PgProjectSync._names.get(projectId) ?? projectId;
@@ -1136,13 +1135,65 @@ export class PgProjectSync {
   }
 
   /**
+   * Set another account's copy aside and remove its workspace, so that
+   * `userId` can have the id. Under the caller's sync lock; pushes are held,
+   * since one already waiting carries the other account's files.
+   *
+   * @returns whether the id is free
+   */
+  private static async _startOver({
+    userId,
+    projectId,
+    name,
+  }: Record<"userId" | "projectId" | "name", string>): Promise<boolean> {
+    const asked = PgProjectSync._conflicts.get(projectId);
+    const hasOwnCopy = asked?.kind === "other-account" && asked.hasOwnCopy;
+    // Asked before anything goes: offline, the account's copy would not come,
+    // and the tutorial would open as one never started
+    if (hasOwnCopy && !(await PgProjectSync.read(projectId))) return false;
+
+    PgProjectSync.holdPushes();
+    PgProjectSync._bump(projectId);
+    try {
+      // Kept first: it may hold work its account never received
+      if (!(await setAside({ userId })({ projectId, name }))) {
+        report(
+          `resolve ${projectId} as start-over: nothing to keep`,
+          new Error("empty workspace")
+        );
+        return false;
+      }
+      // This account's mark, if it has one, is about a copy that is no
+      // longer here. Left, the next delete event would read it as a
+      // project deleted here and delete it from the account.
+      await PgSyncMark.remove(projectId);
+      await PgSyncBase.clear(projectId);
+      // What was said over the other account's code. An account with a copy
+      // of its own keeps its conversation, which is about that copy
+      if (!hasOwnCopy) await PgThreadIndex.forget(projectId);
+      // As a sign-out's removals: this frees the id, and is not the user
+      // deleting a project
+      await PgProjectSync.whileSigningOut(() =>
+        PgExplorer.deleteWorkspace(name)
+      );
+      await vacate(projectId);
+      PgProjectSync._clear(projectId);
+      return true;
+    } finally {
+      PgProjectSync._bump(projectId);
+      PgProjectSync.releasePushes();
+    }
+  }
+
+  /**
    * Put an account's own copy back into a workspace that held another's.
    *
    * Under the caller's sync lock. Pushes are held as an adoption's are: one
    * already reading the workspace carries the other account's files.
    *
-   * @param copies.before the other account's files as they were set aside,
-   * unsaved typing included, so none of it reads as typed into `files`
+   * @param copies.before what the workspace held, all of it in the record of
+   * copies set aside, unsaved typing included, so that none of it reads as
+   * typed into `files`
    */
   static putBack =
     ({ projectId, local }: Record<"projectId" | "local", string>) =>
@@ -1899,26 +1950,7 @@ export class PgProjectSync {
             PgProjectSync._clear(projectId);
             return true;
           }
-          // Kept first: it may hold work its account never received
-          if (!(await setAside({ userId })({ projectId, name }))) {
-            report(
-              `resolve ${projectId} as start-over: nothing to keep`,
-              new Error("empty workspace")
-            );
-            return false;
-          }
-          // This account's mark, if it has one, is about a copy that is no
-          // longer here. Left, the next delete event would read it as a
-          // project deleted here and delete it from the account.
-          await PgSyncMark.remove(projectId);
-          await PgSyncBase.clear(projectId);
-          // As a sign-out's removals: this frees the id, and is not the user
-          // deleting a project
-          await PgProjectSync.whileSigningOut(() =>
-            PgExplorer.deleteWorkspace(name)
-          );
-          PgProjectSync._clear(projectId);
-          return true;
+          return await PgProjectSync._startOver({ userId, projectId, name });
         }
 
         case "retry": {
@@ -2144,6 +2176,13 @@ export class PgProjectSync {
     if (PgProjectSync._disowned.has(key)) return;
     PgProjectSync._disowned.add(key);
     reportExpected(`sync ${projectId}: ${DISOWNED_REPORTS[why]}`);
+  }
+
+  /** Take the `other-account` question down: the workspace is this account's */
+  static settleOtherAccount(projectId: string) {
+    if (PgProjectSync._conflicts.get(projectId)?.kind === "other-account") {
+      PgProjectSync._clear(projectId);
+    }
   }
 
   /** Sign-out: the account's state goes, the listeners stay */

@@ -2,6 +2,8 @@ import { PgSession } from "../../features/auth";
 import { PgAccountList } from "../../features/persistence/model/account-list";
 import {
   asideProjectIds,
+  occupy,
+  readAside,
   vacate,
 } from "../../features/persistence/model/aside-records";
 import { report } from "../../features/persistence/model/diagnostics";
@@ -16,6 +18,7 @@ import {
 } from "../../features/persistence/model/snapshot";
 import { PgSyncBase } from "../../features/persistence/model/sync-base";
 import { PgSyncClaim } from "../../features/persistence/model/sync-claim";
+import { withSyncLock } from "../../features/persistence/model/sync-lock";
 import { PgSyncMark } from "../../features/persistence/model/sync-mark";
 import { PgThreadIndex } from "../../features/persistence/model/thread-index";
 import { PgWorkspaceRegistry } from "../../features/persistence/model/workspace-registry";
@@ -314,20 +317,40 @@ export const projectSync = (): Disposable => {
     // without a claim its pushes read as that account's leftover project and
     // never went up. An import needs none: sync writes its mark.
     PgExplorer.onDidCreateWorkspace(({ id, imported }) => {
-      if (id && !imported) void PgSyncClaim.claim(id);
+      if (id && !imported) void claimCreated(id);
     }),
   ];
 
-  /** Forget whose copy a deleted workspace held, signed in or not */
+  const claimCreated = async (projectId: string) => {
+    const userId = PgSyncClaim.accountId;
+    // Not behind the lock: the first push asks for the claim
+    await PgSyncClaim.claim(projectId);
+    if (userId) await withSyncLock(() => occupy(projectId, userId));
+  };
+
+  /**
+   * Forget whose copy a deleted workspace held, signed in or not.
+   *
+   * Where it was another account's, this account's mark goes first. It is
+   * about a copy that was not in the workspace, and with nothing left to say
+   * so, `settleLocalDeletes` would delete that copy from the account. Kept
+   * where this account's copy waits aside: it needs its mark when it returns.
+   */
   const vacateDeleted = async () => {
-    try {
-      for (const projectId of await asideProjectIds()) {
-        if (PgExplorer.workspaceNameOf(projectId)) continue;
-        if ((await PgWorkspaceRegistry.lists(projectId)) !== false) continue;
-        await vacate(projectId);
+    const userId = PgSyncClaim.accountId;
+    for (const projectId of await asideProjectIds()) {
+      if (PgExplorer.workspaceNameOf(projectId)) continue;
+      if ((await PgWorkspaceRegistry.lists(projectId)) !== false) continue;
+      const { copies } = await readAside(projectId);
+      if (
+        userId &&
+        !(userId in copies) &&
+        (await PgSyncMark.belongsToAnotherAccount(projectId))
+      ) {
+        await PgSyncMark.remove(projectId);
+        await PgSyncBase.clear(projectId);
       }
-    } catch (e) {
-      report("vacate deleted projects", e);
+      await vacate(projectId);
     }
   };
 
@@ -355,7 +378,13 @@ export const projectSync = (): Disposable => {
    * lets Home offer the example to a signed-in account again.
    */
   const settleLocalDeletes = async () => {
-    await vacateDeleted();
+    try {
+      await withSyncLock(vacateDeleted);
+    } catch (e) {
+      // Nothing below can tell this account's project from another's then
+      report("vacate deleted projects", e);
+      return;
+    }
 
     // A delete cannot reach the account now. The project comes back on the next
     // sign-in, as after any delete made signed out, and keeps its mark and chat

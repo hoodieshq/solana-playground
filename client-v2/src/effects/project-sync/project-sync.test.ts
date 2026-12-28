@@ -2,6 +2,7 @@ import type { MockInstance } from "vitest";
 
 import { PgSession } from "../../features/auth";
 import { PgAccountList } from "../../features/persistence/model/account-list";
+import type { AsideRecord } from "../../features/persistence/model/aside-records";
 import {
   clearFailures,
   getFailures,
@@ -90,7 +91,7 @@ describe("the project-sync effect", () => {
   it("claims a workspace the user creates, not one sync imports", () => {
     // A tutorial started here has the id another account's copy had; the
     // claim is what lets its pushes go up. An import gets a mark from sync.
-    const claim = vi.spyOn(PgSyncClaim, "claim").mockResolvedValue(undefined);
+    const claim = vi.spyOn(PgSyncClaim, "claim").mockResolvedValue(true);
     effect = projectSync();
 
     PgCommon.createAndDispatchCustomEvent<CreatedWorkspace>(
@@ -819,6 +820,57 @@ describe("deleting a workspace here", () => {
     // so removing by the project's id removed nothing.
     expect(forget).toHaveBeenCalledWith("tut:hello");
     expect(forget).not.toHaveBeenCalledWith("still-here");
+  });
+
+  /** Signed in as bob, whose mark for the tutorial is about his own copy */
+  const bobDeletes = async (record: AsideRecord) => {
+    const path = "/.config/projects-aside/tut%3Ahello.json";
+    vi.spyOn(PgSession, "get").mockReturnValue({ id: "bob" } as never);
+    stored().set("/.config/sync/bob/tut%3Ahello.json", "{}");
+    stored().set(path, JSON.stringify(record));
+    vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue(undefined);
+    const remove = vi
+      .spyOn(PgProjectSync, "remove")
+      .mockResolvedValue(true as never);
+    registered([]);
+
+    effect = projectSync();
+    dispatch(PgExplorer.events.ON_DID_DELETE_WORKSPACE);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // A second delete finds nothing left to say whose the first one was
+    dispatch(PgExplorer.events.ON_DID_DELETE_WORKSPACE);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const after = {
+      removed: remove.mock.calls,
+      mark: stored().has("/.config/sync/bob/tut%3Ahello.json"),
+      record: stored().get(path),
+    };
+    stored().clear();
+    return after;
+  };
+
+  it("client-v2-account: The second account deletes the other one's copy", async () => {
+    expect(await bobDeletes({ copies: {}, occupant: "ada" })).toEqual({
+      removed: [],
+      mark: false,
+      record: undefined,
+    });
+  });
+
+  it("leaves a project alone whose copy waits to be given back", async () => {
+    const record = { copies: { bob: { name: "Hello", files: {} } } };
+
+    expect(await bobDeletes(record)).toEqual({
+      removed: [],
+      mark: true,
+      record: JSON.stringify(record),
+    });
+  });
+
+  it("deletes it as ever where the workspace was the account's own", async () => {
+    const { removed } = await bobDeletes({ copies: {}, occupant: "bob" });
+    expect(removed).toEqual([["tut:hello"]]);
   });
 
   it("marks the account empty once deleting its last project here leaves none", async () => {

@@ -1,11 +1,13 @@
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgAccountList } from "./account-list";
 import {
+  type AsideCopy,
   asideProjectIds,
   isForeignTo,
+  occupy,
   readAside,
+  updateAside,
   vacate,
-  writeAside,
 } from "./aside-records";
 import { report } from "./diagnostics";
 import { setAside } from "./project-aside";
@@ -112,12 +114,15 @@ const isClean = async (projectId: string, localName: string) =>
  *   account signing in is asked again, since its mark still names a row that
  *   is gone, and another account never uploads it
  *   (`PgSyncMark.belongsToAnotherAccount`).
+ * - Another account's copy in the workspace, which this account's mark is not
+ *   about even where the files match.
  * - An edit the editor has not saved. The store holds typing only once the
  *   editor's autosave has run, so a buffer that differs from the stored file
  *   is work the account never had. Read through `PgExplorer.editorBuffers`.
  */
 const isReleasable = async (projectId: string, localName: string) => {
   if (PgProjectSync.conflictFor(projectId)) return false;
+  if (await PgSyncMark.belongsToAnotherAccount(projectId)) return false;
   const mark = await PgSyncMark.read(projectId);
   const { files } = await snapshotOf(localName);
   if (!mark || !(await isCleanAgainst(mark, localName, files))) return false;
@@ -294,6 +299,10 @@ const passUnlocked = async (): Promise<SyncResult> => {
   // account's size does not depend on what the explorer shows.
   PgAccountList.listed(server.length);
 
+  // Which workspaces are another account's is not known, and everything below
+  // compares workspaces with this account's marks
+  if (!foreign) return result;
+
   // Beside a link (`/open`, `/github/...`, `/gist/...`) the explorer is a
   // temporary view and holds no workspace list in memory, so every account
   // project would read as one this browser never had, and importing it
@@ -302,7 +311,7 @@ const passUnlocked = async (): Promise<SyncResult> => {
   // switch to a stored workspace (from `_init` or the project list), or by
   // the init alone when nothing is stored; and when a stood-down pass finds
   // the list already back.
-  if (isWorkspaceListMissing()) return standDown(result);
+  if (result.stoodDown || isWorkspaceListMissing()) return standDown(result);
 
   const serverIds = new Set(server.map((project) => project.id));
 
@@ -329,6 +338,9 @@ const passUnlocked = async (): Promise<SyncResult> => {
 
     try {
       if (!local) {
+        // This account's copy waits aside and could not be given back. The
+        // account's would take its place
+        if (foreign.has(project.id)) continue;
         const name = await importFresh(project, result);
         if (result.stoodDown) return result;
         if (name) {
@@ -423,13 +435,19 @@ const passUnlocked = async (): Promise<SyncResult> => {
  *
  * What the workspace holds meanwhile is set aside in turn, for the account it
  * belongs to. The copy leaves the record only once it is in the workspace, so
- * a pass that dies in between gives it back again. This account's mark was
- * kept all along, so the rest of the pass treats the copy as any other: what
- * it held that never uploaded goes up or merges.
+ * a pass that dies in between gives it back again. A mark this account had was
+ * kept, so the rest of the pass treats the copy as any other: what it held
+ * that never uploaded goes up or merges.
  *
- * @returns the projects whose workspace is still not this account's
+ * With a link open there is no list to put a workspace in, so the pass is
+ * marked stood down.
+ *
+ * @returns the projects whose workspace is still not this account's, or
+ * `undefined` when that cannot be told
  */
-const giveBackCopies = async (result: SyncResult): Promise<Set<string>> => {
+const giveBackCopies = async (
+  result: SyncResult
+): Promise<Set<string> | undefined> => {
   const foreign = new Set<string>();
   const userId = PgSyncClaim.accountId;
   if (!userId) return foreign;
@@ -438,16 +456,24 @@ const giveBackCopies = async (result: SyncResult): Promise<Set<string>> => {
   try {
     ids = await asideProjectIds();
   } catch (e) {
-    // Every push still asks for itself (`belongsToAnotherAccount`)
     report("list copies set aside", e);
-    return foreign;
+    return undefined;
   }
 
   for (const id of ids) {
+    if (isWorkspaceListMissing()) {
+      standDown(result);
+      return foreign;
+    }
     try {
-      // With a link open there is no list to put a workspace in
-      if (!isWorkspaceListMissing())
-        await giveBack({ userId, projectId: id }, result);
+      // A tab that closed between removing the workspace and saying so
+      if (
+        !PgExplorer.workspaceNameOf(id) &&
+        (await PgWorkspaceRegistry.lists(id)) === false
+      ) {
+        await vacate(id);
+      }
+      await giveBack({ userId, projectId: id }, result);
     } catch (e) {
       report(`give back ${id}`, e);
     }
@@ -460,40 +486,58 @@ const giveBack = async (
   { userId, projectId }: Record<"userId" | "projectId", string>,
   result: SyncResult
 ) => {
-  const { copies, returning } = await readAside(projectId);
-  const mine = copies[userId];
+  const mine = (await readAside(projectId)).copies[userId];
   if (!mine) return;
 
   const local = PgExplorer.workspaceNameOf(projectId);
+  const before = local
+    ? await setAside({ userId })({ projectId, name: local })
+    : {};
+  // Read mid-rewrite: replaced now, what it holds would be lost
+  if (!before) throw new Error("the workspace read as empty");
+
+  // Before the first write to the workspace, so that a pass that dies during
+  // it is known by the next one, which would take the files for work
+  await updateAside((record) => ({ ...record, rewriting: true }))(projectId);
   if (local) {
-    const before =
-      returning === userId
-        ? (await snapshotOf(local)).files
-        : await setAside({ userId, returning: true })({
-            projectId,
-            name: local,
-          });
     await PgProjectSync.putBack({ projectId, local })({
-      before: before ?? {},
+      before,
       files: mine.files,
     });
     result.replaced.push(local);
   } else {
-    const name = freeName(mine.name);
-    await PgExplorer.importWorkspace(name, {
-      id: projectId,
-      files: mine.files,
-    });
-    result.imported.push(name);
+    result.imported.push(await importCopy(projectId, mine));
   }
 
-  // Never uploaded, so only a claim can say it is this account's: the other
-  // one may have a mark for the id by now
-  if (await PgSyncMark.exists(projectId)) await PgSyncMark.markDirty(projectId);
-  else await PgSyncClaim.claim(projectId);
+  if (await PgSyncMark.exists(projectId)) {
+    await PgSyncMark.markDirty(projectId);
+  } else if (!(await PgSyncClaim.claim(projectId))) {
+    // With no mark, only a claim can say it is this account's: the other one
+    // may have a mark for the id by now. The next pass tries again
+    throw new Error("the claim was not stored");
+  }
 
-  const { [userId]: _given, ...rest } = (await readAside(projectId)).copies;
-  await writeAside(projectId, { copies: rest, occupant: userId });
+  await updateAside(({ copies }) => {
+    const { [userId]: _given, ...rest } = copies;
+    return { copies: rest, occupant: userId };
+  })(projectId);
+  PgProjectSync.settleOtherAccount(projectId);
+};
+
+/** Make a workspace of a copy set aside. @returns the workspace's name */
+const importCopy = async (
+  projectId: string,
+  { name: wanted, files }: AsideCopy
+): Promise<string> => {
+  const name = freeName(wanted);
+  await PgExplorer.importWorkspace(name, { id: projectId, files });
+  const mark = await PgSyncMark.read(projectId);
+  // Another workspace has the name: a stand-in, as in `importFresh`, or the
+  // next push would rename the account's project to it
+  if (mark && name !== wanted) {
+    await PgSyncMark.write(projectId, { ...mark, localName: name });
+  }
+  return name;
 };
 
 /** Mark a pass as stopped for want of the explorer's workspace list */
@@ -699,6 +743,8 @@ const importFresh = async (
   });
   // A tutorial restarted under the same id must not inherit an old base
   await PgSyncBase.clear(projectId);
+  const userId = PgSyncClaim.accountId;
+  if (userId) await occupy(projectId, userId);
 
   return name;
 };

@@ -81,16 +81,17 @@ when a session reads a file matching the `paths` in the frontmatter.
   `/.config/sync/` because `PgSyncMark.projectIds()` treats every file there as
   a mark.
 - **Another account's leftover project is never uploaded.** Workspaces
-  outlive a sign-out, so `PgSyncMark.belongsToAnotherAccount` (no mark of
-  this account's, no claim, another account's mark present) gates `_push`,
-  `pushNeverSynced` and `settleDivergence`. A tutorial's id is shared across
+  outlive a sign-out, so `PgSyncMark.belongsToAnotherAccount` (the record of
+  copies set aside says so, or no mark of this account's, no claim, another
+  account's mark present) gates `_push`, `pushNeverSynced`,
+  `settleDivergence`, `isReleasable` and `settleLocalDeletes`. A tutorial's id is shared across
   accounts, so a workspace created while signed in is _claimed_
   (`model/sync-claim.ts`, `/.config/sync-claims/<userId>/`, outside
   `/.config/sync/` for the same reason as the bases); without the claim, a
   tutorial started after another account's copy was released never uploads.
   `PgSyncMark.write`/`remove` drop the claim, and `settleLocalDeletes` drops
   a deleted workspace's for every account, signed in or not, so no claim
-  outlives its workspace.
+  outlives its workspace, except that of an account whose copy waits aside.
 - **Projects are stored one row per file** (`project_files`). A `jsonb`
   snapshot was rewritten whole on every save: ~55x the WAL of a row per file
   for a one-file edit. `PUT /api/projects` takes either `files` (whole set;
@@ -359,13 +360,23 @@ when a session reads a file matching the `paths` in the frontmatter.
   A tutorial's id comes from its name, so a second account on the browser meets
   the first one's copy under the id it needs. Sync refuses to upload it, and
   the banner (`other-account`) offers to start over. The copy then moves to
-  `/.config/projects-aside/<projectId>.json` (`model/aside-records.ts`), is
-  read back there, and only then is the workspace removed, inside
-  `whileSigningOut` and after the account's own mark, or the delete event would
-  delete the account's copy on the server. `giveBackCopies`
-  (`project-restore.ts`) returns it at the start of the first account's next
-  pass. While a copy of the signed-in account is aside, or the workspace holds
-  one given back to another account (`occupant`), a mark of its own does not
-  make the workspace its own (`isForeignTo`): every path that compares files
-  with a mark has to skip such a project. A copy whose owner is not certain is
-  kept under `~unknown:` and given to nobody.
+  `/.config/projects-aside/<projectId>.json` (`model/aside-records.ts`) and is
+  read back there with the folder tree saved. Only then is the workspace
+  removed, with pushes held, inside `whileSigningOut` and after the account's
+  own mark, or the delete event would delete the account's copy on the server.
+  `giveBackCopies` (`project-restore.ts`) returns it at the start of the first
+  account's next pass.
+- **The record says whose files the workspace holds, before they move.** Both
+  accounts can have a mark for the id, so a mark cannot say it. `occupant` is
+  written with the copy, by `occupy` when a workspace is made, and dropped by
+  `vacate` once it is gone. `rewriting` is written before a copy goes back in:
+  until it is dropped the files are nobody's, and what `copies` lacks was
+  written since and is kept. Drop either one early and a tab that closes there
+  leaves one account's files looking like the other's work (`isForeignTo`).
+  Every path that uploads, adopts or deletes by a mark skips such a project.
+- **A deleted workspace that held another account's copy takes this account's
+  mark with it** (`vacateDeleted`), before the record forgets whose it was. A
+  mark left behind reads as this account's project deleted here.
+- **A copy nobody can be named for is kept under `~unknown:` and given to no
+  account**: several marks and no single match, an account that already has a
+  copy waiting, or files written into a half-replaced workspace.

@@ -1,5 +1,6 @@
 import {
   removeConfigFile,
+  renameConfigFile,
   writeConfigFile,
 } from "../../../utils/explorer/config-file";
 import { PgFs } from "../../../utils/explorer/fs";
@@ -32,41 +33,89 @@ export interface AsideRecord {
   /** Account id -> its copy. An owner nobody can name has a key of its own */
   copies: Record<string, AsideCopy>;
   /**
-   * The account whose copy the workspace holds, once one was given back. Its
-   * mark says so too, but the account before it has a mark as well. Dropped
-   * with the workspace (`vacate`).
+   * Whose files the workspace holds: an account id, or an owner nobody can
+   * name. Marks cannot say it, since several accounts can have one for the
+   * id. Dropped with the workspace (`vacate`).
    */
   occupant?: string;
   /**
-   * The account whose copy is on its way back into the workspace: what was
-   * there is already in `copies`, so a pass that finds this does not set the
-   * half-written workspace aside as well.
+   * The workspace is being replaced by one of `copies`, and what it held is
+   * there too. Until that is done its files are nobody's, and any of them
+   * that `copies` does not have was written since.
    */
-  returning?: string;
+  rewriting?: boolean;
 }
+
+/**
+ * An owner for a copy no account here can be shown to own. Not an id an
+ * account can have, so the copy is never handed to anyone; it stays on the
+ * device, where a person can still recover it by hand.
+ */
+export const unknownOwner = () => `~unknown:${Date.now()}`;
 
 const pathOf = (projectId: string) =>
   `${ROOT}/${encodeURIComponent(projectId)}${SUFFIX}`;
 
-/** @returns the record, an empty one when there is none; other failures throw */
-export const readAside = async (projectId: string): Promise<AsideRecord> => {
-  let raw: string;
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && !!value;
+
+const isRecord = (value: unknown): value is AsideRecord =>
+  isObject(value) &&
+  isObject(value.copies) &&
+  Object.values(value.copies).every(
+    (copy) =>
+      isObject(copy) && typeof copy.name === "string" && isObject(copy.files)
+  );
+
+/** @returns the parsed record, `undefined` for text that is not one */
+const parse = (raw: string): AsideRecord | undefined => {
   try {
-    raw = await PgFs.readToString(pathOf(projectId));
+    const parsed: unknown = JSON.parse(raw);
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * @returns the record, an empty one when there is none; other failures throw.
+ *
+ * A file that is not a record is moved out of the way, still there to recover
+ * by hand, and the workspace counts as nobody's from then on: nothing uploads
+ * it on a guess, and starting over still works.
+ */
+export const readAside = async (projectId: string): Promise<AsideRecord> => {
+  const path = pathOf(projectId);
+  let raw: string | undefined;
+  try {
+    raw = await PgFs.readToString(path);
   } catch (e) {
     if (isMissing(e)) return { copies: {} };
     throw e;
   }
-  const parsed = JSON.parse(raw) as AsideRecord | null;
-  if (!parsed?.copies || typeof parsed.copies !== "object") {
-    throw new Error(`not a record of copies set aside: ${projectId}`);
-  }
-  return parsed;
+  // The ghost of a removed file (`removeConfigFile`)
+  if (raw === undefined) return { copies: {} };
+
+  const record = parse(raw);
+  if (record) return record;
+
+  report(
+    `copies set aside of ${projectId}: not a record, moved away`,
+    new Error("unreadable record")
+  );
+  await renameConfigFile(path, `${path}.broken-${Date.now()}`);
+  const nobodys: AsideRecord = { copies: {}, occupant: unknownOwner() };
+  await writeAside(projectId, nobodys);
+  return nobodys;
 };
 
 /** Write a record, or remove its file once it says nothing. Failures throw */
-export const writeAside = async (projectId: string, record: AsideRecord) => {
-  if (Object.keys(record.copies).length || record.occupant) {
+const writeAside = async (projectId: string, record: AsideRecord) => {
+  if (
+    Object.keys(record.copies).length ||
+    record.occupant ||
+    record.rewriting
+  ) {
     await writeConfigFile(pathOf(projectId), JSON.stringify(record));
     return;
   }
@@ -76,6 +125,25 @@ export const writeAside = async (projectId: string, record: AsideRecord) => {
     if (!isMissing(e)) throw e;
   }
 };
+
+/** The last change queued, so that two never read the same record */
+let tail: Promise<unknown> = Promise.resolve();
+
+/**
+ * Change a project's record. One at a time in this tab; the caller's sync
+ * lock keeps other tabs out. Failures throw, and leave the record as it was.
+ */
+export const updateAside =
+  (change: (record: AsideRecord) => AsideRecord) =>
+  (projectId: string): Promise<void> => {
+    const run = tail.then(async () => {
+      const record = await readAside(projectId);
+      const changed = change(record);
+      if (changed !== record) await writeAside(projectId, changed);
+    });
+    tail = run.catch(() => {});
+    return run;
+  };
 
 /** Every project with a record. Failures throw */
 export const asideProjectIds = async (): Promise<string[]> => {
@@ -89,29 +157,62 @@ export const asideProjectIds = async (): Promise<string[]> => {
   }
 };
 
+/** Projects whose record could not be read, reported until one read works */
+const unreadable = new Set<string>();
+
 /**
  * Whether the workspace holds a copy that is not `userId`'s, as far as the
- * record can say: theirs is still aside, or another account's was given back.
- * A record that cannot be read counts, so nothing is uploaded on a guess.
+ * record can say: theirs is still aside, another account's is in it, or it is
+ * being replaced. A record that cannot be read counts, so nothing is uploaded
+ * on a guess.
  */
 export const isForeignTo = async (
   userId: string,
   projectId: string
 ): Promise<boolean> => {
   try {
-    const { copies, occupant } = await readAside(projectId);
-    return userId in copies || (!!occupant && occupant !== userId);
+    const { copies, occupant, rewriting } = await readAside(projectId);
+    unreadable.delete(projectId);
+    return (
+      userId in copies || !!rewriting || (!!occupant && occupant !== userId)
+    );
   } catch (e) {
-    report(`read copies set aside of ${projectId}`, e);
+    // Asked by every pass and every push
+    if (!unreadable.has(projectId)) {
+      unreadable.add(projectId);
+      report(`read copies set aside of ${projectId}`, e);
+    }
     return true;
   }
 };
 
-/** Forget whose copy the workspace held, once the workspace is gone */
+/**
+ * Record that the workspace just made under a project's id is `userId`'s, so
+ * that no other account with a mark for the id takes it for its own. Only
+ * where a copy was set aside: elsewhere marks and claims tell.
+ */
+export const occupy = async (projectId: string, userId: string) => {
+  try {
+    await updateAside((record) =>
+      Object.keys(record.copies).length ||
+      (record.occupant && record.occupant !== userId)
+        ? { copies: record.copies, occupant: userId }
+        : record
+    )(projectId);
+  } catch (e) {
+    report(`occupy ${projectId}`, e);
+  }
+};
+
+/**
+ * Forget whose copy the workspace held, once the workspace is gone. One that
+ * fails is made good by the next pass (`giveBackCopies`).
+ */
 export const vacate = async (projectId: string) => {
   try {
-    const { copies, occupant } = await readAside(projectId);
-    if (occupant) await writeAside(projectId, { copies });
+    await updateAside((record) =>
+      record.occupant || record.rewriting ? { copies: record.copies } : record
+    )(projectId);
   } catch (e) {
     report(`vacate ${projectId}`, e);
   }

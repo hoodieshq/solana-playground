@@ -384,7 +384,8 @@ describe("SyncBanner titles and actions", () => {
       kind: "other-account",
       hasOwnCopy,
     });
-    vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue("Hello");
+    vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue("Renamed");
+    PgTutorial.all = [{ name: "Hello" }] as typeof PgTutorial.all;
     await act(async () => root.render(<SyncBanner />));
   };
   const press = async () => {
@@ -420,9 +421,21 @@ describe("SyncBanner titles and actions", () => {
       order.push(`open ${name}`);
     });
     await mountOtherAccount(false);
+    vi.mocked(PgExplorer.workspaceNameOf).mockReturnValue(undefined);
     await press();
 
     expect(order).toEqual(["tut:hello start-over", "reconcile", "open Hello"]);
+  });
+
+  it("opens nothing when the account's own copy did not come", async () => {
+    vi.spyOn(PgProjectSync, "resolve").mockResolvedValue(true);
+    const open = vi.spyOn(PgTutorial, "open").mockResolvedValue(undefined);
+    await mountOtherAccount(true);
+    vi.mocked(PgExplorer.workspaceNameOf).mockReturnValue(undefined);
+    await press();
+
+    expect(open).not.toHaveBeenCalled();
+    expect(report).toHaveBeenCalled();
   });
 
   it("opens nothing when the copy could not be set aside", async () => {
