@@ -1,6 +1,3 @@
-// TODO(ui-migration 1.4): a feature importing a feature; copies set aside are kept per signed-in account
-import { PgSession } from "@/features/auth";
-
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgAccountList } from "./account-list";
 import {
@@ -434,7 +431,7 @@ const passUnlocked = async (): Promise<SyncResult> => {
  */
 const giveBackCopies = async (result: SyncResult): Promise<Set<string>> => {
   const foreign = new Set<string>();
-  const userId = PgSession.get()?.id;
+  const userId = PgSyncClaim.accountId;
   if (!userId) return foreign;
 
   let ids: string[];
@@ -449,7 +446,8 @@ const giveBackCopies = async (result: SyncResult): Promise<Set<string>> => {
   for (const id of ids) {
     try {
       // With a link open there is no list to put a workspace in
-      if (!isWorkspaceListMissing()) await giveBack(userId, id, result);
+      if (!isWorkspaceListMissing())
+        await giveBack({ userId, projectId: id }, result);
     } catch (e) {
       report(`give back ${id}`, e);
     }
@@ -459,8 +457,7 @@ const giveBackCopies = async (result: SyncResult): Promise<Set<string>> => {
 };
 
 const giveBack = async (
-  userId: string,
-  projectId: string,
+  { userId, projectId }: Record<"userId" | "projectId", string>,
   result: SyncResult
 ) => {
   const { copies, returning } = await readAside(projectId);
@@ -472,8 +469,11 @@ const giveBack = async (
     const before =
       returning === userId
         ? (await snapshotOf(local)).files
-        : await setAside({ userId, returning: true }, projectId, local);
-    await PgProjectSync.putBack(projectId, local, {
+        : await setAside({ userId, returning: true })({
+            projectId,
+            name: local,
+          });
+    await PgProjectSync.putBack({ projectId, local })({
       before: before ?? {},
       files: mine.files,
     });

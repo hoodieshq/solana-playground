@@ -355,3 +355,17 @@ when a session reads a file matching the `paths` in the frontmatter.
   read through to the disk from there: another tab goes on changing it, and a
   mark from one tab beside files from the other reads as a file deleted here,
   which the next push would delete from the account.
+- **Another account's copy of a tutorial is set aside, never overwritten.**
+  A tutorial's id comes from its name, so a second account on the browser meets
+  the first one's copy under the id it needs. Sync refuses to upload it, and
+  the banner (`other-account`) offers to start over. The copy then moves to
+  `/.config/projects-aside/<projectId>.json` (`model/aside-records.ts`), is
+  read back there, and only then is the workspace removed, inside
+  `whileSigningOut` and after the account's own mark, or the delete event would
+  delete the account's copy on the server. `giveBackCopies`
+  (`project-restore.ts`) returns it at the start of the first account's next
+  pass. While a copy of the signed-in account is aside, or the workspace holds
+  one given back to another account (`occupant`), a mark of its own does not
+  make the workspace its own (`isForeignTo`): every path that compares files
+  with a mark has to skip such a project. A copy whose owner is not certain is
+  kept under `~unknown:` and given to nobody.

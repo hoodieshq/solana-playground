@@ -160,6 +160,25 @@ the row's actions while the row is hovered or focused, as the pin does.
 - **WHEN** a project has an unanswered sync conflict and the person opens another project
 - **THEN** the first project's row shows "Not synced"
 
+### Requirement: A tutorial another account started here can be started over
+
+A tutorial has the same id in every account. Where the browser holds another account's copy of one, the client SHALL NOT upload it, SHALL say over the workspace that the work is not saved to this account, and SHALL offer one action: "Start over in my account", or "Open my copy" when the account holds the tutorial itself. The action SHALL keep the other account's copy in the browser, unsaved typing included, before it removes the workspace; a copy that cannot be kept leaves the workspace and the question as they were. The next time the other account signs in on the browser, its copy SHALL come back, and what the workspace held meanwhile SHALL be kept for the account it belongs to. A copy whose owner cannot be told SHALL be kept and given to no account.
+
+#### Scenario: The second account starts over
+
+- **WHEN** account B opens a tutorial account A started in this browser, and presses "Start over in my account"
+- **THEN** the tutorial opens from its beginning, and B's work in it uploads to B without any of A's
+
+#### Scenario: The second account has its own copy
+
+- **WHEN** account B holds the tutorial and presses "Open my copy"
+- **THEN** the workspace shows B's copy from the account
+
+#### Scenario: The first account comes back
+
+- **WHEN** account A signs in again on the browser
+- **THEN** its copy is back with the work that had not uploaded, and none of B's work reaches A
+
 ### Requirement: An upload that did not get through is tried again
 
 The editor SHALL try again an upload of the open project that did not get through (`unsent`): one whose request timed out or lost its connection, one the server answered with a 5xx or 429, or the upload of a merge a 409 started. It SHALL wait 5, 15 and 45 seconds, then every 120 seconds, and SHALL try at once when the connection comes back (`online`) or the tab returns to the front. It SHALL stop when the upload lands, is declined for another reason or fails before any request is sent, when the person opens another project (whose dirty mark reconcile then reads), when the tab goes to the background, and when the effect is disposed. Until the upload lands the project SHALL read "Not synced". A 5xx or 429 SHALL be reported once per project until an upload of it is accepted, not on every try.

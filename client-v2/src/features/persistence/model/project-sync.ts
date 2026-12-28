@@ -1144,21 +1144,22 @@ export class PgProjectSync {
    * @param copies.before the other account's files as they were set aside,
    * unsaved typing included, so none of it reads as typed into `files`
    */
-  static async putBack(
-    projectId: string,
-    local: string,
-    { before, files }: Record<"before" | "files", Record<string, string>>
-  ) {
-    PgProjectSync.holdPushes();
-    PgProjectSync._bump(projectId);
-    try {
-      await PgExplorer.replaceWorkspaceFiles(local, files);
-      await PgProjectSync._catchUp(local, before, files);
-    } finally {
+  static putBack =
+    ({ projectId, local }: Record<"projectId" | "local", string>) =>
+    async ({
+      before,
+      files,
+    }: Record<"before" | "files", Record<string, string>>) => {
+      PgProjectSync.holdPushes();
       PgProjectSync._bump(projectId);
-      PgProjectSync.releasePushes();
-    }
-  }
+      try {
+        await PgExplorer.replaceWorkspaceFiles(local, files);
+        await PgProjectSync._catchUp(local, before, files);
+      } finally {
+        PgProjectSync._bump(projectId);
+        PgProjectSync.releasePushes();
+      }
+    };
 
   /**
    * Bring every other copy of a workspace's files level with the store, once
@@ -1899,8 +1900,11 @@ export class PgProjectSync {
             return true;
           }
           // Kept first: it may hold work its account never received
-          if (!(await setAside({ userId }, projectId, name))) {
-            report(`resolve ${projectId} as start-over: nothing to keep`, null);
+          if (!(await setAside({ userId })({ projectId, name }))) {
+            report(
+              `resolve ${projectId} as start-over: nothing to keep`,
+              new Error("empty workspace")
+            );
             return false;
           }
           // This account's mark, if it has one, is about a copy that is no

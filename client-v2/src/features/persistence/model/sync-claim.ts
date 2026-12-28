@@ -44,6 +44,11 @@ const currentUserId = () => PgSession.get()?.id ?? null;
  * this browser can say whose it is.
  */
 export class PgSyncClaim {
+  /** The account signed in now, whose claims these methods keep */
+  static get accountId(): string | undefined {
+    return PgSession.get()?.id;
+  }
+
   static async claim(projectId: string) {
     const userId = currentUserId();
     if (!userId) return;

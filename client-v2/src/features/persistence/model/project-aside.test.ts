@@ -1,5 +1,4 @@
-// TODO(ui-migration 1.4): a feature importing a feature; the code under test syncs only for a signed-in session
-import { PgSession } from "@/features/auth";
+import type { MockInstance } from "vitest";
 
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgFs } from "../../../utils/explorer/fs";
@@ -12,9 +11,15 @@ import { hashFiles } from "./snapshot";
 import { PgSyncClaim } from "./sync-claim";
 import { PgSyncMark } from "./sync-mark";
 
+/** Who is signed in, stood in for: the auth slice is not under test */
+const session = vi.hoisted(() => ({ id: "" }));
+vi.mock("@/features/auth", () => ({
+  PgSession: { get: () => session, expiredUser: undefined, isEnding: false },
+}));
+
 vi.mock("./editor-models", () => ({
   PgEditorModels: {
-    valueOf: vi.fn(async () => null),
+    valueOf: vi.fn(async () => undefined),
     drop: vi.fn(async () => {}),
     dropUnder: vi.fn(async () => {}),
     anyEditedUnder: vi.fn(async () => false),
@@ -28,13 +33,9 @@ const LIB = "src/lib.rs";
 const store = () =>
   (PgFs as unknown as { __files: Map<string, string> }).__files;
 
-const signIn = (id: string) =>
-  PgSession.refreshWith({
-    id,
-    name: undefined,
-    image: undefined,
-    login: undefined,
-  });
+const signIn = (id: string) => {
+  session.id = id;
+};
 
 /** The explorer's list, name -> id, over the real store */
 let list: Record<string, string>;
@@ -70,10 +71,12 @@ const stubExplorer = () => {
   vi.spyOn(PgExplorer, "replaceWorkspaceFiles").mockImplementation(
     async (name, files) => write(name, files)
   );
-  vi.spyOn(PgExplorer, "deleteWorkspace").mockImplementation(async (name) => {
-    clear(name!);
-    delete list[name!];
-  });
+  vi.spyOn(PgExplorer, "deleteWorkspace").mockImplementation(
+    async (name = NAME) => {
+      clear(name);
+      delete list[name];
+    }
+  );
 };
 
 const here = () => store().get(`/${NAME}/${LIB}`);
@@ -93,11 +96,18 @@ const agreedOn = async (text: string) =>
     dirty: false,
   });
 
-const account = (projects: ServerProject[], text = "") => {
+/** What the signed-in account holds, each project with `text` */
+const account = (projects: ServerProject[], text: string) => {
   vi.spyOn(PgProjectSync, "list").mockResolvedValue(projects);
   vi.spyOn(PgProjectSync, "read").mockImplementation(async () =>
     projects.length
-      ? { ...projects[0], snapshot: { files: { [LIB]: text } } }
+      ? {
+          id: TUT,
+          name: NAME,
+          kind: "tutorial",
+          updatedAt: "t1",
+          snapshot: { files: { [LIB]: text } },
+        }
       : "gone"
   );
 };
@@ -109,10 +119,9 @@ const row: ServerProject = {
   updatedAt: "t1",
 };
 
-let push: ReturnType<typeof vi.spyOn>;
+let push: MockInstance<typeof PgProjectSync.push>;
 
 beforeEach(async () => {
-  PgSession.reset();
   PgProjectSync.reset();
   store().clear();
   clearFailures();
@@ -120,27 +129,25 @@ beforeEach(async () => {
   stubExplorer();
   vi.spyOn(PgProjectSync, "isAvailable").mockResolvedValue(true);
   push = vi.spyOn(PgProjectSync, "push").mockResolvedValue("ok");
-  account([]);
+  account([], "");
 });
 
 afterEach(() => vi.restoreAllMocks());
 
 /** `ada` synced "ada 1", typed "ada 2" that never uploaded, and `bob` came */
 const leftByAda = async () => {
-  await signIn("ada");
+  signIn("ada");
   workspace("ada 1");
   await agreedOn("ada 1");
   store().set(`/${NAME}/${LIB}`, "ada 2");
-  await signIn("bob");
+  signIn("bob");
 };
 
 const startOver = () => PgProjectSync.resolve(TUT, "start-over");
 
 /** Every text sent up while `run` ran */
 const uploaded = () =>
-  push.mock.calls.map(
-    (call) => (call[1] as { files: Record<string, string> }).files[LIB]
-  );
+  push.mock.calls.map(([, snapshot]) => snapshot.files[LIB]);
 
 describe("a tutorial another account left here", () => {
   it("asks on the first pass, before any edit", async () => {
@@ -196,11 +203,11 @@ describe("a tutorial another account left here", () => {
 
   it("is removed as sync's own delete, with this account's mark gone first", async () => {
     // A delete event with the mark still there deletes the account's copy
-    await signIn("bob");
+    signIn("bob");
     await agreedOn("bob 1");
     await leftByAda();
-    await signIn("ada");
-    await signIn("bob");
+    signIn("ada");
+    signIn("bob");
     vi.spyOn(PgSyncMark, "belongsToAnotherAccount").mockResolvedValue(true);
     let during: unknown;
     vi.mocked(PgExplorer.deleteWorkspace).mockImplementation(async () => {
@@ -240,7 +247,7 @@ describe("giving the copy back", () => {
 
   it("returns the first account's work, and uploads only that to it", async () => {
     await bobStartedOver();
-    await signIn("ada");
+    signIn("ada");
     account([row], "ada 1");
 
     const result = await reconcile();
@@ -255,11 +262,11 @@ describe("giving the copy back", () => {
 
   it("goes back and forth without mixing the two", async () => {
     await bobStartedOver();
-    await signIn("ada");
+    signIn("ada");
     await reconcile();
     push.mockClear();
 
-    await signIn("bob");
+    signIn("bob");
     await reconcile();
 
     expect(here()).toBe("bob 1");
@@ -272,7 +279,7 @@ describe("giving the copy back", () => {
     await agreedOn("bob 1");
     expect(await releaseLocalProjects()).toEqual([NAME]);
 
-    await signIn("ada");
+    signIn("ada");
     account([row], "ada 1");
     const result = await reconcile();
 
@@ -282,16 +289,18 @@ describe("giving the copy back", () => {
 
   it("keeps work the first account never uploaded at all as that account's", async () => {
     // No mark, and the other account has one for the id by now
-    await signIn("ada");
+    signIn("ada");
     workspace("ada 1");
     await PgSyncClaim.claim(TUT);
-    await signIn("bob");
+    signIn("bob");
     vi.spyOn(PgSyncMark, "belongsToAnotherAccount").mockResolvedValueOnce(true);
     await startOver();
+    // A delete made meanwhile drops every account's claim on a missing project
+    await PgSyncClaim.forget(TUT);
     workspace("bob 1");
     await agreedOn("bob 1");
 
-    await signIn("ada");
+    signIn("ada");
     await reconcile();
 
     expect(here()).toBe("ada 1");
@@ -302,11 +311,11 @@ describe("giving the copy back", () => {
     await bobStartedOver();
     await agreedOn("bob 1");
     await releaseLocalProjects();
-    await signIn("ada");
+    signIn("ada");
     await reconcile();
     push.mockClear();
 
-    await signIn("bob");
+    signIn("bob");
     account([row], "bob 1");
     await reconcile();
 
@@ -317,25 +326,27 @@ describe("giving the copy back", () => {
 
   it("does not touch the workspace while the copy cannot be given back", async () => {
     await bobStartedOver();
-    await signIn("ada");
-    // Deleted elsewhere: the mark with no row would finish the delete here
-    account([]);
+    signIn("ada");
+    // The row is gone, and the workspace matches this account's mark: read as
+    // its own, it would be deleted here as finished elsewhere
+    store().set(`/${NAME}/${LIB}`, "ada 1");
+    account([], "");
     vi.mocked(PgExplorer.replaceWorkspaceFiles).mockRejectedValue(
       new Error("Quota")
     );
 
     await reconcile();
 
-    expect(here()).toBe("bob 1");
+    expect(here()).toBe("ada 1");
     expect(uploaded()).toEqual([]);
     const { copies } = await readAside(TUT);
     expect(copies.ada.files[LIB]).toBe("ada 2");
-    expect(copies.bob.files[LIB]).toBe("bob 1");
+    expect(copies.bob.files[LIB]).toBe("ada 1");
   });
 
   it("finishes on the next pass, without setting a half-written workspace aside", async () => {
     await bobStartedOver();
-    await signIn("ada");
+    signIn("ada");
     vi.mocked(PgExplorer.replaceWorkspaceFiles).mockImplementationOnce(
       async (name) => {
         store().set(`/${name}/${LIB}`, "half");
@@ -346,13 +357,15 @@ describe("giving the copy back", () => {
     await reconcile();
 
     expect(here()).toBe("ada 2");
-    expect((await readAside(TUT)).copies.bob.files[LIB]).toBe("bob 1");
+    expect((await readAside(TUT)).copies).toEqual({
+      bob: { name: NAME, files: { [LIB]: "bob 1" } },
+    });
   });
 });
 
 describe("whose copy it is", () => {
   it("is nobody's when two accounts synced it and neither mark matches", async () => {
-    await signIn("cy");
+    signIn("cy");
     await agreedOn("cy 1");
     await leftByAda();
     await startOver();
@@ -363,7 +376,7 @@ describe("whose copy it is", () => {
   });
 
   it("is the one account's whose agreement matches", async () => {
-    await signIn("cy");
+    signIn("cy");
     await agreedOn("cy 1");
     await leftByAda();
     store().set(`/${NAME}/${LIB}`, "ada 1");
@@ -384,7 +397,7 @@ describe("whose copy it is", () => {
   it("is forgotten with the workspace, and keeps the copies", async () => {
     await leftByAda();
     await startOver();
-    await signIn("ada");
+    signIn("ada");
     await reconcile();
     expect(await isForeignTo("bob", TUT)).toBe(true);
 

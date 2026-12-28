@@ -20,11 +20,15 @@ const unknownOwner = () => `~unknown:${Date.now()}`;
  * less certain is nobody's: a wrong guess would put one person's work into
  * another's account on its next sign-in.
  */
-const ownerOf = async (
-  userId: string,
-  projectId: string,
-  hashes: FileHashes
-): Promise<string> => {
+const ownerOf = async ({
+  userId,
+  projectId,
+  hashes,
+}: {
+  userId: string;
+  projectId: string;
+  hashes: FileHashes;
+}): Promise<string> => {
   const owners = [
     ...new Set([
       ...(await PgSyncMark.ownersOf(projectId)),
@@ -65,29 +69,33 @@ const copyOf = async (name: string): Promise<AsideCopy> => {
  * @returns the files kept; `undefined` for a workspace with none, which is
  * one read mid-rewrite. Throws when the copy could not be stored
  */
-export const setAside = async (
-  { userId, returning }: { userId: string; returning?: boolean },
-  projectId: string,
-  name: string
-): Promise<Record<string, string> | undefined> => {
-  const copy = await copyOf(name);
-  if (!Object.keys(copy.files).length) return undefined;
+export const setAside =
+  ({ userId, returning }: { userId: string; returning?: boolean }) =>
+  async ({
+    projectId,
+    name,
+  }: {
+    projectId: string;
+    name: string;
+  }): Promise<Record<string, string> | undefined> => {
+    const copy = await copyOf(name);
+    if (!Object.keys(copy.files).length) return undefined;
 
-  const { copies, occupant } = await readAside(projectId);
-  const owner =
-    occupant && occupant !== userId
-      ? occupant
-      : await ownerOf(userId, projectId, await hashFiles(copy));
-  // A copy already kept for that account is never written over
-  const key = owner in copies ? unknownOwner() : owner;
+    const { copies, occupant } = await readAside(projectId);
+    const owner =
+      occupant && occupant !== userId
+        ? occupant
+        : await ownerOf({ userId, projectId, hashes: await hashFiles(copy) });
+    // A copy already kept for that account is never written over
+    const key = owner in copies ? unknownOwner() : owner;
 
-  await writeAside(projectId, {
-    copies: { ...copies, [key]: copy },
-    ...(returning ? { returning: userId } : {}),
-  });
-  // Read back before the caller removes the only other copy
-  if (!(await readAside(projectId)).copies[key]) {
-    throw new Error(`the copy set aside of ${projectId} did not land`);
-  }
-  return copy.files;
-};
+    await writeAside(projectId, {
+      copies: { ...copies, [key]: copy },
+      ...(returning ? { returning: userId } : {}),
+    });
+    // Read back before the caller removes the only other copy
+    if (!(await readAside(projectId)).copies[key]) {
+      throw new Error(`the copy set aside of ${projectId} did not land`);
+    }
+    return copy.files;
+  };

@@ -244,6 +244,17 @@ if (import.meta.vitest) {
         expect(await syncMarkerOf("p1", "counter")).toBe("not-synced");
       });
 
+      it("reads This browser for another account's copy, mark or not", async () => {
+        vi.spyOn(PgProjectSync, "isAvailable").mockResolvedValue(true);
+        vi.spyOn(PgSyncMark, "existsOrThrow").mockResolvedValue(true);
+        vi.spyOn(PgProjectSync, "conflictFor").mockReturnValue({
+          projectId: "tut:hello",
+          kind: "other-account",
+          hasOwnCopy: true,
+        });
+        expect(await syncMarkerOf("tut:hello", "Hello")).toBe("this-browser");
+      });
+
       it("reads This browser for a project with no mark", async () => {
         vi.spyOn(PgProjectSync, "isAvailable").mockResolvedValue(true);
         vi.spyOn(PgSyncMark, "existsOrThrow").mockResolvedValue(false);

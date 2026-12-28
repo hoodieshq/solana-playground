@@ -7,6 +7,8 @@ vi.mock(
     RenameWorkspace: () => undefined,
   })
 );
+// What the pass does is `project-restore.test.ts`'s
+vi.mock("../model/project-restore", () => ({ reconcile: vi.fn() }));
 // The banner binds its onError at render, before a test could spy on it
 const report = vi.hoisted(() => vi.fn());
 vi.mock("@/shared/lib/report-button-failure", () => ({
@@ -27,9 +29,11 @@ import {
 import { requireFor } from "@/test-utils/require-for";
 
 import { PgExplorer } from "../../../utils/explorer/explorer";
+import { PgTutorial } from "../../../utils/tutorial";
 import { PgView } from "../../../utils/view";
 import { RenameWorkspace } from "../../../views/sidebar/explorer/Component/Modals/RenameWorkspace";
 import type { FileConflict } from "../model/merge";
+import { reconcile } from "../model/project-restore";
 import type { Conflict } from "../model/project-sync";
 import { PgProjectSync } from "../model/project-sync";
 import SyncBanner from "./SyncBanner";
@@ -285,7 +289,7 @@ describe("SyncBanner titles and actions", () => {
   let root: Root;
 
   /** Mount the banner over a conflict of `kind` */
-  const mount = async (kind: Conflict["kind"]) => {
+  const mount = async (kind: Exclude<Conflict["kind"], "other-account">) => {
     vi.spyOn(PgProjectSync, "conflictFor").mockReturnValue({
       projectId: "p1",
       kind,
@@ -371,6 +375,64 @@ describe("SyncBanner titles and actions", () => {
 
     expect(resolve).toHaveBeenCalledWith("p1", "retry");
     expect(setModal).not.toHaveBeenCalled();
+  });
+
+  /** Mount the banner over another account's copy of a tutorial */
+  const mountOtherAccount = async (hasOwnCopy: boolean) => {
+    vi.spyOn(PgProjectSync, "conflictFor").mockReturnValue({
+      projectId: "tut:hello",
+      kind: "other-account",
+      hasOwnCopy,
+    });
+    vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue("Hello");
+    await act(async () => root.render(<SyncBanner />));
+  };
+  const press = async () => {
+    const button = container.querySelector("button");
+    if (!button) throw new Error("the banner offers nothing to press");
+    await act(async () => button.click());
+  };
+
+  it("says a tutorial another account started is not saved, and offers to start over", async () => {
+    await mountOtherAccount(false);
+    expect(container.textContent).toContain(
+      "Another account started this tutorial in this browser, so your progress here is not saved to your account."
+    );
+    expect(buttonLabels()).toEqual(["Start over in my account"]);
+  });
+
+  it("offers the account's own copy when it has one", async () => {
+    await mountOtherAccount(true);
+    expect(buttonLabels()).toEqual(["Open my copy"]);
+  });
+
+  it("frees the tutorial, asks the account, then opens it", async () => {
+    const order: string[] = [];
+    vi.spyOn(PgProjectSync, "resolve").mockImplementation(async (id, how) => {
+      order.push(`${id} ${String(how)}`);
+      return true;
+    });
+    vi.mocked(reconcile).mockImplementation(async () => {
+      order.push("reconcile");
+      return {} as never;
+    });
+    vi.spyOn(PgTutorial, "open").mockImplementation(async (name) => {
+      order.push(`open ${name}`);
+    });
+    await mountOtherAccount(false);
+    await press();
+
+    expect(order).toEqual(["tut:hello start-over", "reconcile", "open Hello"]);
+  });
+
+  it("opens nothing when the copy could not be set aside", async () => {
+    vi.spyOn(PgProjectSync, "resolve").mockResolvedValue(false);
+    const open = vi.spyOn(PgTutorial, "open").mockResolvedValue(undefined);
+    await mountOtherAccount(false);
+    await press();
+
+    expect(open).not.toHaveBeenCalled();
+    expect(buttonLabels()).toEqual(["Start over in my account"]);
   });
 
   it("offers only Try again when the project is too large", async () => {
