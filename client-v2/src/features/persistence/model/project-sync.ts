@@ -33,7 +33,7 @@ import {
   settleConflicts,
   withLocalKeypair,
 } from "./merge";
-import { setAsideFor } from "./project-aside";
+import { keepTypedSince, setAsideFor } from "./project-aside";
 import {
   MAX_PROJECT_BODY_BYTES,
   NO_FILES_REASON,
@@ -1157,7 +1157,8 @@ export class PgProjectSync {
     PgProjectSync._bump(projectId);
     try {
       // Kept first: it may hold work its account never received
-      if (!(await setAsideFor(userId)(projectId, name))) {
+      const kept = await setAsideFor(userId)(projectId, name);
+      if (!kept) {
         report(
           `resolve ${projectId} as start-over: nothing to keep`,
           new Error("empty workspace")
@@ -1175,6 +1176,9 @@ export class PgProjectSync {
       // What was said over the other account's code. An account with a copy
       // of its own keeps its conversation, which is about that copy
       if (own === "gone") await PgThreadIndex.forget(projectId);
+      // Right before the removal: everything above is awaited, and the
+      // editor takes typing meanwhile
+      await keepTypedSince(kept)(projectId, name);
       // As a sign-out's removals: this frees the id, and is not the user
       // deleting a project
       await PgProjectSync.whileSigningOut(() =>

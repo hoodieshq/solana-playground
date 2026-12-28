@@ -136,6 +136,41 @@ export const setAsideFor =
     return copy.files;
   };
 
+/** What the editor holds for workspace `name` that is not in `kept` */
+const typedSince = (kept: Record<string, string>) => (name: string) => {
+  const buffers = PgExplorer.editorBuffers;
+  return Object.fromEntries(
+    Object.entries(kept).flatMap(([path, text]) => {
+      const typed = buffers?.read(`/${name}/${path}`);
+      return typed === undefined || typed === text ? [] : [[path, typed]];
+    })
+  );
+};
+
+/**
+ * Keep what was typed into workspace `name` since `kept`, its copy, was set
+ * aside. The editor takes typing all the while, so this returns only once
+ * the last look found nothing new, with nothing awaited after that look.
+ */
+export const keepTypedSince =
+  (kept: Record<string, string>) =>
+  async (projectId: string, name: string): Promise<void> => {
+    const typed = typedSince(kept)(name);
+    if (!Object.keys(typed).length) return;
+
+    const files = { ...kept, ...typed };
+    await updateAsideWith((record) => {
+      const { copies, occupant } = record;
+      const held = occupant && copies[occupant];
+      // Another copy than the one just kept is never written over
+      const owner =
+        held && sameFiles(held.files, kept) ? occupant : unknownOwner();
+      return { ...record, copies: { ...copies, [owner]: { name, files } } };
+    })(projectId);
+    await PgFs.flush();
+    await keepTypedSince(files)(projectId, name);
+  };
+
 /**
  * Forget whose files a workspace held, now that it is gone.
  *

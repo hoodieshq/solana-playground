@@ -8,6 +8,7 @@ import { AsyncButton } from "@/shared/ds/async-button";
 import { reportButtonFailure } from "@/shared/lib/report-button-failure";
 
 import { PgExplorer } from "../../../utils/explorer/explorer";
+import { PgRouter } from "../../../utils/router";
 import { PgTutorial } from "../../../utils/tutorial";
 import { PgView } from "../../../utils/view";
 import { RenameWorkspace } from "../../../views/sidebar/explorer/Component/Modals/RenameWorkspace";
@@ -192,6 +193,18 @@ const freeTutorial = async (projectId: string) => {
   await reconcile();
 };
 
+/**
+ * Open a tutorial's workspace. One whose name is not the tutorial's own, as
+ * when that name was taken as it came down, opens as any other project
+ */
+const openWorkspace = async (name: string) => {
+  if (PgTutorial.isWorkspaceTutorial(name)) return PgTutorial.open(name);
+  if (name !== PgExplorer.currentWorkspaceName) {
+    await PgExplorer.switchWorkspace(name);
+  }
+  await PgRouter.navigate("/");
+};
+
 /** Open the tutorial from its beginning, unless a copy came down after all */
 const startOver = async (projectId: string) => {
   // By the id: the other account may have renamed its workspace
@@ -200,7 +213,8 @@ const startOver = async (projectId: string) => {
   );
   if (!tutorial) throw new Error(`start over ${projectId}: no such tutorial`);
   await freeTutorial(projectId);
-  await PgTutorial.open(PgExplorer.workspaceNameOf(projectId) ?? tutorial.name);
+  const local = PgExplorer.workspaceNameOf(projectId);
+  await (local ? openWorkspace(local) : PgTutorial.open(tutorial.name));
 };
 
 /** Open the tutorial as the account has it */
@@ -210,7 +224,7 @@ const openOwnCopy = async (projectId: string) => {
   // Opened now, the tutorial would look as if this account never started it
   if (!name)
     throw new Error(`open ${projectId}: the account's copy did not come`);
-  await PgTutorial.open(name);
+  await openWorkspace(name);
 };
 
 /**

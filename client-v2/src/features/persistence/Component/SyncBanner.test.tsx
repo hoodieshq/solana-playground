@@ -29,6 +29,7 @@ import {
 import { requireFor } from "@/test-utils/require-for";
 
 import { PgExplorer } from "../../../utils/explorer/explorer";
+import { PgRouter } from "../../../utils/router";
 import { PgTutorial } from "../../../utils/tutorial";
 import { PgView } from "../../../utils/view";
 import { RenameWorkspace } from "../../../views/sidebar/explorer/Component/Modals/RenameWorkspace";
@@ -425,6 +426,23 @@ describe("SyncBanner titles and actions", () => {
     await press();
 
     expect(order).toEqual(["tut:hello start-over", "reconcile", "open Hello"]);
+  });
+
+  it("opens the account's copy under the name it came down with", async () => {
+    vi.spyOn(PgProjectSync, "resolve").mockResolvedValue(true);
+    const open = vi.spyOn(PgTutorial, "open").mockResolvedValue(undefined);
+    const go = vi.spyOn(PgRouter, "navigate").mockResolvedValue(undefined);
+    const switchTo = vi
+      .spyOn(PgExplorer, "switchWorkspace")
+      .mockResolvedValue(undefined);
+    await mountOtherAccount(true);
+    // The tutorial's own name was taken, and no tutorial has this one
+    vi.mocked(PgExplorer.workspaceNameOf).mockReturnValue("Hello imported");
+    await press();
+
+    expect(switchTo).toHaveBeenCalledWith("Hello imported");
+    expect(go).toHaveBeenCalledWith("/");
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("opens nothing when the account's own copy did not come", async () => {

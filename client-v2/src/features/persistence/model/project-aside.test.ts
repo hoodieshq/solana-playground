@@ -210,6 +210,24 @@ describe("a tutorial another account left here", () => {
     expect((await readAside(TUT)).copies.ada.files[LIB]).toBe("ada 3");
   });
 
+  it("keeps what is typed while the copy is being set aside", async () => {
+    await leftByAda();
+    const lines = ["ada 3", "ada 4", "ada 5"];
+    let typed = "ada 2";
+    vi.spyOn(PgExplorer, "editorBuffers", "get").mockReturnValue({
+      read: () => typed,
+    } as never);
+    // One more line lands during each save of the folder tree
+    vi.spyOn(PgFs, "flush").mockImplementation(async () => {
+      typed = lines.shift() ?? typed;
+    });
+
+    expect(await startOver()).toBe(true);
+    const { copies } = await readAside(TUT);
+    expect(Object.keys(copies)).toEqual(["ada"]);
+    expect(copies.ada.files[LIB]).toBe("ada 5");
+  });
+
   it("stays where it is, and the question too, when it cannot be stored", async () => {
     await leftByAda();
     await reconcile();
