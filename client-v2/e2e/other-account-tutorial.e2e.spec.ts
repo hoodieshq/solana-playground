@@ -72,6 +72,17 @@ const startStep = (page: Page) =>
 const code = (page: Page) => page.locator(".monaco-editor .view-lines").first();
 const banner = (page: Page) => page.getByTestId("sync-banner");
 
+/**
+ * Start the first step and wait for its question. The lesson writes the step's
+ * opening lines into the file before it asks, over anything typed meanwhile
+ */
+const start = async (page: Page) => {
+  await startStep(page).click(LONG);
+  await expect(
+    chat(page).getByText("Which line writes to the program log?")
+  ).toBeVisible(LONG);
+};
+
 /** Type a line at the top of the open file */
 const write = async (page: Page, line: string) => {
   await code(page).click();
@@ -93,7 +104,7 @@ test("client-v2-account: The second account starts over", async ({ page }) => {
 
   await page.goto("/tutorials/hello-anchor");
   await expect(code(page)).toContainText(preview, LONG);
-  await startStep(page).click(LONG);
+  await start(page);
   await expect(code(page)).toBeVisible(LONG);
   await write(page, "// ada was here");
   await expect
@@ -119,7 +130,7 @@ test("client-v2-account: The second account starts over", async ({ page }) => {
   await expect(code(page)).toContainText(preview, LONG);
   await page.screenshot({ path: test.info().outputPath("started-over.png") });
 
-  await startStep(page).click();
+  await start(page);
   await write(page, "// bob was here");
   await expect
     .poll(() => textOf(server.held.bob), LONG)
