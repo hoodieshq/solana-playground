@@ -7,6 +7,7 @@ import { limitBannerText } from "@/entities/project";
 import { AsyncButton } from "@/shared/ds/async-button";
 import { reportButtonFailure } from "@/shared/lib/report-button-failure";
 
+import { PgCommon } from "../../../utils/common";
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgRouter } from "../../../utils/router";
 import { PgTutorial } from "../../../utils/tutorial";
@@ -182,14 +183,32 @@ const promptFor = (conflict: Conflict) =>
     actions: Action[] | ((conflict: Conflict) => Action[]);
   };
 
+/** How long `leftTutorial` waits for the page to move */
+const LEAVE_TIMEOUT_MS = 5000;
+
+/**
+ * Wait until the page has left tutorial `name`, whose workspace was removed.
+ * The removal navigates away without being awaited, and until the router
+ * hears of it `PgTutorial.open` takes the tutorial for open and does nothing,
+ * which left the user on Home.
+ */
+const leftTutorial = async (name: string) => {
+  const deadline = Date.now() + LEAVE_TIMEOUT_MS;
+  while (PgTutorial.current?.name === name && Date.now() < deadline) {
+    await PgCommon.sleep(20);
+  }
+};
+
 /**
  * Free a tutorial's id from the other account's copy, then run a pass, which
  * brings down the account's own copy where it has one
  */
 const freeTutorial = async (projectId: string) => {
+  const shown = PgTutorial.current?.name;
   if (!(await PgProjectSync.resolve(projectId, "start-over"))) {
     throw new Error(`start over ${projectId}: the copy here was not set aside`);
   }
+  if (shown) await leftTutorial(shown);
   await reconcile();
 };
 

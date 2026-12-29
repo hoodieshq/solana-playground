@@ -428,6 +428,29 @@ describe("SyncBanner titles and actions", () => {
     expect(order).toEqual(["tut:hello start-over", "reconcile", "open Hello"]);
   });
 
+  it("opens the tutorial only once the page has left the removed one", async () => {
+    let current: { name: string } | undefined = { name: "Hello" };
+    Object.defineProperty(PgTutorial, "current", {
+      configurable: true,
+      get: () => current,
+    });
+    try {
+      vi.spyOn(PgProjectSync, "resolve").mockResolvedValue(true);
+      const open = vi.spyOn(PgTutorial, "open").mockResolvedValue(undefined);
+      await mountOtherAccount(false);
+      vi.mocked(PgExplorer.workspaceNameOf).mockReturnValue(undefined);
+      await press();
+      // `PgTutorial.open` does nothing for the tutorial it takes for open
+      expect(open).not.toHaveBeenCalled();
+
+      current = undefined;
+      await act(() => vi.waitFor(() => expect(open).toHaveBeenCalled()));
+      expect(open).toHaveBeenCalledWith("Hello");
+    } finally {
+      Reflect.deleteProperty(PgTutorial, "current");
+    }
+  });
+
   it("opens the account's copy under the name it came down with", async () => {
     vi.spyOn(PgProjectSync, "resolve").mockResolvedValue(true);
     const open = vi.spyOn(PgTutorial, "open").mockResolvedValue(undefined);
