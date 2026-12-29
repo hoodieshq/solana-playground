@@ -200,6 +200,59 @@ test("client-v2-layout: A workspace re-open leaves the composer focused", async 
   await expect(composer).toHaveValue("half a thought");
 });
 
+// An editor that takes focus on such a re-open sends the user's next key to the
+// code, or closes the menu while focus is still on its button
+test("client-v2-layout: A workspace re-open leaves focus in the account menu", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(180_000);
+
+  const mounted = effectsMounted(page);
+  await seedWorkspace(page);
+  await mounted;
+  await expect(page.locator(".monaco-editor textarea.inputarea")).toBeFocused(
+    LONG
+  );
+
+  const other = await context.newPage();
+  const otherMounted = effectsMounted(other);
+  await other.goto("/");
+  await expect(other.locator("#root-dir")).toBeVisible(LONG);
+  await otherMounted;
+  await other.getByRole("button", { name: "New file" }).click();
+  const name = other.locator("#root-dir input");
+  await expect(name).toBeFocused();
+  await name.fill("notes.rs");
+
+  await page.bringToFront();
+  await page
+    .locator('[data-slot="sidebar"] [data-slot="sidebar-footer"]')
+    .getByRole("button", { name: /^Account/ })
+    .click();
+  const menu = page.getByRole("menu", { name: "Account" });
+  await expect(menu).toBeVisible();
+  await expect
+    .poll(() => menu.evaluate((el) => el.contains(document.activeElement)))
+    .toBe(true);
+
+  // The other tab's new file re-opens this tab's workspace, as in the test
+  // above
+  await name.press("Enter");
+
+  await expect(page.locator("#root-dir")).toContainText("notes.rs", LONG);
+  await expect(page.locator(".monaco-editor .view-line").first()).toBeVisible(
+    LONG
+  );
+  await expect(menu).toBeVisible();
+  await expect(
+    page.locator(".monaco-editor textarea.inputarea")
+  ).not.toBeFocused();
+  expect(await menu.evaluate((el) => el.contains(document.activeElement))).toBe(
+    true
+  );
+});
+
 // Pins what the rename dialog does with focus, which the rule for opens the
 // user did not start must leave as it was: the rename re-opens the file
 // while the dialog's field has focus, and the dialog's close drops focus to
