@@ -575,6 +575,65 @@ describe("giving the copy back", () => {
     for (const [, text] of write.mock.calls) expect(text).toBe("ada 2");
   });
 
+  describe("with the second account typing meanwhile", () => {
+    const ADA = "use a;\n\nada\n";
+    const BOB = "use a;\n\nbob\n";
+    let buffer: string;
+    const typeOnTop = (line: string) => {
+      buffer = `${line}\n${buffer}`;
+    };
+
+    /** Far enough apart that a merge by line would take the typing */
+    const signInAda = async () => {
+      await bobStartedOver();
+      const record = await readAside(TUT);
+      record.copies.ada.files[LIB] = ADA;
+      store().set(RECORD, JSON.stringify(record));
+      workspace(BOB);
+      buffer = BOB;
+      vi.spyOn(PgExplorer, "editorBuffers", "get").mockReturnValue({
+        read: (path) => (path === `/${NAME}/${LIB}` ? buffer : undefined),
+        write: (_path, text) => {
+          buffer = text;
+        },
+        discard: () => undefined,
+      });
+      signIn("ada");
+    };
+
+    it("keeps what is typed into the second account's copy with that copy", async () => {
+      await signInAda();
+      vi.spyOn(PgFs, "flush").mockImplementationOnce(async () =>
+        typeOnTop("// bob late")
+      );
+      await reconcile();
+
+      expect(here()).toBe(ADA);
+      expect(buffer).toBe(ADA);
+      expect((await readAside(TUT)).copies.bob.files[LIB]).toBe(
+        `// bob late\n${BOB}`
+      );
+    });
+
+    it("shows the copy coming back before the store has it, so typing goes there", async () => {
+      await signInAda();
+      const replace = vi
+        .mocked(PgExplorer.replaceWorkspaceFiles)
+        .getMockImplementation();
+      vi.mocked(PgExplorer.replaceWorkspaceFiles).mockImplementationOnce(
+        async (name, files) => {
+          expect(buffer).toBe(ADA);
+          typeOnTop("// ada early");
+          await replace?.(name, files);
+        }
+      );
+      await reconcile();
+
+      expect(here()).toBe(`// ada early\n${ADA}`);
+      expect((await readAside(TUT)).copies.bob.files[LIB]).toBe(BOB);
+    });
+  });
+
   it("leaves the workspace when it reads as empty", async () => {
     await bobStartedOver();
     signIn("ada");

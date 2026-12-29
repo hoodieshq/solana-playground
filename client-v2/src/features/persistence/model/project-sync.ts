@@ -33,7 +33,7 @@ import {
   settleConflicts,
   withLocalKeypair,
 } from "./merge";
-import { keepTypedSince, setAsideFor } from "./project-aside";
+import { keepTypedWith, setAsideFor } from "./project-aside";
 import {
   MAX_PROJECT_BODY_BYTES,
   NO_FILES_REASON,
@@ -1178,7 +1178,7 @@ export class PgProjectSync {
       if (own === "gone") await PgThreadIndex.forget(projectId);
       // Right before the removal: everything above is awaited, and the
       // editor takes typing meanwhile
-      await keepTypedSince(kept)(projectId, name);
+      await keepTypedWith(kept)(projectId, name);
       // As a sign-out's removals: this frees the id, and is not the user
       // deleting a project
       await PgProjectSync.whileSigningOut(() =>
@@ -1199,6 +1199,11 @@ export class PgProjectSync {
    * Under the caller's sync lock. Pushes are held as an adoption's are: one
    * already reading the workspace carries the other account's files.
    *
+   * The editor takes typing all the while. Up to the moment it shows `files`,
+   * typing is the other account's and is kept with its copy; from then on it is
+   * this account's, and `_catchUp` folds it in. The two meet with nothing
+   * awaited in between, so no typing reaches the wrong account.
+   *
    * @param before what the workspace held, all of it in the record of copies
    * set aside, unsaved typing included, so that none of it reads as typed
    * into `files`
@@ -1209,12 +1214,38 @@ export class PgProjectSync {
       PgProjectSync.holdPushes();
       PgProjectSync._bump(projectId);
       try {
+        const kept = await keepTypedWith(before)(projectId, local);
+        const shown = PgProjectSync._showWith(files)(local);
         await PgExplorer.replaceWorkspaceFiles(local, files);
-        await PgProjectSync._catchUp(local, before, files);
+        await PgProjectSync._catchUp(local, { ...kept, ...shown }, files);
       } finally {
         PgProjectSync._bump(projectId);
         PgProjectSync.releasePushes();
       }
+    };
+
+  /**
+   * Show `files` in the open editor buffers of workspace `local`, at once.
+   * A buffer of a file not in `files` is left for `_catchUp`, which drops it
+   * once the store has: dropped now, its last save would write the file back.
+   *
+   * @returns what those buffers now hold; one the editor opens later has the
+   * text from before
+   */
+  private static _showWith =
+    (files: Record<string, string>) =>
+    (local: string): Record<string, string> => {
+      const buffers = PgExplorer.editorBuffers;
+      const shown: Record<string, string> = {};
+      for (const [path, text] of Object.entries(files)) {
+        const full = `/${local}/${path}`;
+        const buffer = buffers?.read(full);
+        if (buffer === undefined) continue;
+        if (buffer !== text) buffers?.write(full, text);
+        // As the editor has it, which may differ in line ends
+        shown[path] = buffers?.read(full) ?? text;
+      }
+      return shown;
     };
 
   /**

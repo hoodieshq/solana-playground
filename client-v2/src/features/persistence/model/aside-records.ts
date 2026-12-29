@@ -81,7 +81,12 @@ const parse = (raw: string): AsideRecord | undefined => {
   try {
     const parsed: unknown = JSON.parse(raw);
     return isRecord(parsed) ? parsed : undefined;
-  } catch {
+  } catch (e) {
+    // `readAside` reports it. The error's text quotes the file, which holds
+    // the user's code, so only its name is logged
+    log.warn("a record of copies set aside is not JSON", {
+      context: { name: (e as { name?: unknown }).name, length: raw.length },
+    });
     return undefined;
   }
 };

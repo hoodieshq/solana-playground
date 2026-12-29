@@ -137,7 +137,7 @@ export const setAsideFor =
   };
 
 /** What the editor holds for workspace `name` that is not in `kept` */
-const typedSince = (kept: Record<string, string>) => (name: string) => {
+const readTypedWith = (kept: Record<string, string>) => (name: string) => {
   const buffers = PgExplorer.editorBuffers;
   return Object.fromEntries(
     Object.entries(kept).flatMap(([path, text]) => {
@@ -151,12 +151,14 @@ const typedSince = (kept: Record<string, string>) => (name: string) => {
  * Keep what was typed into workspace `name` since `kept`, its copy, was set
  * aside. The editor takes typing all the while, so this returns only once
  * the last look found nothing new, with nothing awaited after that look.
+ *
+ * @returns the files as kept, the typing included
  */
-export const keepTypedSince =
+export const keepTypedWith =
   (kept: Record<string, string>) =>
-  async (projectId: string, name: string): Promise<void> => {
-    const typed = typedSince(kept)(name);
-    if (!Object.keys(typed).length) return;
+  async (projectId: string, name: string): Promise<Record<string, string>> => {
+    const typed = readTypedWith(kept)(name);
+    if (!Object.keys(typed).length) return kept;
 
     const files = { ...kept, ...typed };
     await updateAsideWith((record) => {
@@ -168,7 +170,7 @@ export const keepTypedSince =
       return { ...record, copies: { ...copies, [owner]: { name, files } } };
     })(projectId);
     await PgFs.flush();
-    await keepTypedSince(files)(projectId, name);
+    return keepTypedWith(files)(projectId, name);
   };
 
 /**
