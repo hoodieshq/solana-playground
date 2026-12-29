@@ -37,10 +37,10 @@ export const currentUserId = () => PgSession.get()?.id ?? null;
  * into this one -- but it equally fits this account starting the same
  * tutorial after the other one released its copy. The claim tells the two
  * apart. `PgSyncMark` drops it whenever it writes or removes this account's
- * mark, and `settleLocalDeletes` once the workspace is gone. "Start over"
- * removes a workspace without that, so a claim can outlive one whose copy was
- * set aside (`project-aside`) until the next delete; giving the copy back
- * claims it again.
+ * mark, and `settleLocalDeletes` once no workspace has the id. "Start over"
+ * removes a workspace without that, so the claim of an account whose copy was
+ * set aside (`project-aside`) stays while the id is free or taken again;
+ * giving the copy back claims it again when the account has no mark.
  *
  * Only a workspace created while signed in is claimed. One created signed
  * out, under an id another account synced here, stays unuploaded: nothing on

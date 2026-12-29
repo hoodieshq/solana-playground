@@ -5,6 +5,7 @@ import {
 } from "../../shared/lib/logger";
 import { PgExplorer } from "../explorer";
 import { writeWorkspaceFile } from "../explorer/workspace-file";
+import { tellHandOver } from "../explorer/workspace-handover";
 import { PgRouter } from "../router";
 import { PgTutorial } from "./tutorial";
 
@@ -46,6 +47,46 @@ describe("PgTutorial.getStorage", () => {
         "x"
       )
     ).rejects.toThrow("gone");
+  });
+});
+
+describe("PgTutorial, its workspace given to another account", () => {
+  afterEach(() => {
+    Reflect.deleteProperty(PgRouter, "all");
+    vi.restoreAllMocks();
+  });
+
+  it("takes the page and the completion of the files that arrived", async () => {
+    const name = "Counter PDA Tutorial";
+    PgTutorial.all = [{ name }] as typeof PgTutorial.all;
+    Object.defineProperty(PgRouter, "all", {
+      configurable: true,
+      get: () => [{ path: "/tutorials/{name}/{page}" }],
+    });
+    // The path the open tutorial and its page are read from
+    vi.spyOn(PgRouter, "onDidChangePath").mockImplementation((cb) => {
+      cb("/tutorials/counter-pda-tutorial/2");
+      return { dispose: () => undefined };
+    });
+    vi.spyOn(PgExplorer, "currentWorkspaceName", "get").mockReturnValue(name);
+    let saved = { pageNumber: 2, completed: false };
+    vi.spyOn(PgExplorer.fs, "readToJSONOrDefault").mockImplementation(
+      async () => structuredClone(saved)
+    );
+    const { dispose } = await PgTutorial.init();
+    try {
+      await vi.waitFor(() => expect(PgTutorial.current?.name).toBe(name));
+      await PgTutorial.refresh();
+      expect(PgTutorial.completed).toBe(false);
+
+      saved = { pageNumber: 5, completed: true };
+      await tellHandOver("arrive", name);
+
+      expect(PgTutorial.completed).toBe(true);
+      expect(PgTutorial.pageNumber).toBe(5);
+    } finally {
+      dispose();
+    }
   });
 });
 

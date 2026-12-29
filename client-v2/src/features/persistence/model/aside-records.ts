@@ -23,6 +23,8 @@ const ROOT = "/.config/projects-aside";
 
 const SUFFIX = ".json";
 
+const UNKNOWN_PREFIX = "~unknown:";
+
 /** A project's files as they were set aside, and the workspace's name */
 export interface AsideCopy {
   name: string;
@@ -55,7 +57,10 @@ export interface AsideRecord {
  * account can have, so the copy is never handed to anyone; it stays on the
  * device, where a person can still recover it by hand.
  */
-export const unknownOwner = () => `~unknown:${Date.now()}`;
+export const unknownOwner = () => `${UNKNOWN_PREFIX}${Date.now()}`;
+
+export const isUnknownOwner = (owner: string) =>
+  owner.startsWith(UNKNOWN_PREFIX);
 
 const pathOf = (projectId: string) =>
   `${ROOT}/${encodeURIComponent(projectId)}${SUFFIX}`;
@@ -176,7 +181,7 @@ export const asideProjectIds = async (): Promise<string[]> => {
   }
 };
 
-/** Projects whose record could not be read, reported until one read works */
+/** Projects whose unreadable record was reported; again only after a read works */
 const unreadable = new Set<string>();
 
 /**
@@ -210,7 +215,7 @@ export const isForeignTo = async (
  * that no other account with a mark for the id takes it for its own. Only
  * where a copy was set aside: elsewhere marks and claims tell.
  */
-export const occupy = async (projectId: string, userId: string) => {
+export const occupy = async (userId: string, projectId: string) => {
   try {
     await updateAsideWith((record) =>
       Object.keys(record.copies).length ||

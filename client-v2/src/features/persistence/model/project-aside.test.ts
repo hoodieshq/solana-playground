@@ -160,7 +160,7 @@ const leftByAda = async () => {
 /** Record `owner` as the one whose files the workspace holds */
 const occupyAfterRecord = async (owner: string) => {
   store().set(RECORD, JSON.stringify({ copies: {}, occupant: "nobody yet" }));
-  await occupy(TUT, owner);
+  await occupy(owner, TUT);
 };
 
 const startOver = () => PgProjectSync.resolve(TUT, "start-over");
@@ -258,6 +258,31 @@ describe("a tutorial another account left here", () => {
     await startOver();
 
     expect(during).toEqual({ disowned: true, mark: false });
+  });
+
+  it("stays when this account's mark cannot be removed", async () => {
+    // Gone with the mark left behind, it reads as this account's project
+    // deleted here, and the delete reaches the account
+    signIn("bob");
+    await agreedOn("bob 1");
+    await leftByAda();
+    await occupyAfterRecord("ada");
+    vi.spyOn(PgSyncMark, "remove").mockResolvedValue(undefined);
+
+    expect(await startOver()).toBe(false);
+
+    expect(here()).toBe("ada 2");
+    expect(PgExplorer.deleteWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("leaves the id to the account whose own copy comes down", async () => {
+    await leftByAda();
+    await startOver();
+    account([row], "bob 1");
+    await reconcile();
+
+    expect(here()).toBe("bob 1");
+    expect((await readAside(TUT)).occupant).toBe("bob");
   });
 
   it("is nobody else's while it is being removed, should the page die there", async () => {
@@ -623,14 +648,92 @@ describe("giving the copy back", () => {
       vi.mocked(PgExplorer.replaceWorkspaceFiles).mockImplementationOnce(
         async (name, files) => {
           expect(buffer).toBe(ADA);
-          typeOnTop("// ada early");
+          // On the line the two copies differ in
+          buffer = buffer.replace("ada", "ada!");
           await replace?.(name, files);
         }
       );
       await reconcile();
 
-      expect(here()).toBe(`// ada early\n${ADA}`);
+      expect(here()).toBe(ADA.replace("ada", "ada!"));
       expect((await readAside(TUT)).copies.bob.files[LIB]).toBe(BOB);
+    });
+
+    it("keeps what the first account typed during a return that failed, and shows the old files again", async () => {
+      await signInAda();
+      vi.mocked(PgExplorer.replaceWorkspaceFiles).mockImplementationOnce(
+        async () => {
+          typeOnTop("// ada early");
+          throw new Error("Quota");
+        }
+      );
+      await reconcile();
+      expect(buffer).toBe(BOB);
+      await reconcile();
+
+      expect(here()).toBe(`// ada early\n${ADA}`);
+      expect((await readAside(TUT)).copies).toEqual({
+        bob: { name: NAME, files: { [LIB]: BOB } },
+      });
+    });
+
+    it("keeps what the first account types after a return whose end was not recorded", async () => {
+      await signInAda();
+      const original = PgFs.writeFile.bind(PgFs);
+      const spy = vi
+        .spyOn(PgFs, "writeFile")
+        .mockImplementation(async (...args) => {
+          // The last write of the return: ada's copy leaves the record
+          if (
+            args[0].startsWith(RECORD) &&
+            String(args[1]).includes('"occupant":"ada"')
+          ) {
+            throw new Error("Quota");
+          }
+          return original(...args);
+        });
+      await reconcile();
+      expect(here()).toBe(ADA);
+      spy.mockRestore();
+      typeOnTop("// ada since");
+      store().set(`/${NAME}/src/new.rs`, "ada's new file");
+      await reconcile();
+
+      expect(here()).toBe(`// ada since\n${ADA}`);
+      expect(store().get(`/${NAME}/src/new.rs`)).toBe("ada's new file");
+      const { copies } = await readAside(TUT);
+      expect(copies).toEqual({ bob: { name: NAME, files: { [LIB]: BOB } } });
+    });
+
+    it("files typing under nobody, and says so, when the workspace is half replaced", async () => {
+      await signInAda();
+      // The page died with ada's file back and the record not finished
+      const { copies: waiting } = await readAside(TUT);
+      const bobs = { name: NAME, files: { [LIB]: BOB } };
+      store().set(
+        RECORD,
+        JSON.stringify({
+          copies: { ada: waiting.ada, bob: bobs },
+          occupant: "bob",
+          rewriting: true,
+        })
+      );
+      workspace(ADA);
+      buffer = ADA;
+      vi.spyOn(PgFs, "flush").mockImplementationOnce(async () =>
+        typeOnTop("// late")
+      );
+      await reconcile();
+
+      const { copies } = await readAside(TUT);
+      expect(here()).toBe(ADA);
+      expect(copies.bob.files[LIB]).toBe(BOB);
+      expect(Object.values(copies).map(({ files }) => files[LIB])).toContain(
+        `// late\n${ADA}`
+      );
+      expect(getFailures().map(({ what }) => what)).toContainEqual(
+        expect.stringContaining("kept for nobody")
+      );
     });
   });
 
@@ -765,7 +868,7 @@ describe("whose copy it is", () => {
     await leftByAda();
     await startOver();
     workspace("ada again");
-    await occupy(TUT, "ada");
+    await occupy("ada", TUT);
     await startOver();
 
     const { copies } = await readAside(TUT);
@@ -783,7 +886,7 @@ describe("whose copy it is", () => {
     await startOver();
     workspace("bob 1");
     await PgSyncClaim.claim(TUT);
-    await occupy(TUT, "bob");
+    await occupy("bob", TUT);
 
     signIn("ada");
     await reconcile();

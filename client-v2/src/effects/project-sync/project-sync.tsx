@@ -324,15 +324,22 @@ export const projectSync = (): Disposable => {
     const userId = PgSession.get()?.id;
     // Not behind the lock: the first push asks for the claim
     await PgSyncClaim.claim(projectId);
-    if (userId) await withSyncLock(() => occupy(projectId, userId));
+    if (userId) await withSyncLock(() => occupy(userId, projectId));
   };
 
-  /** Forget whose copy a deleted workspace held, signed in or not */
+  /**
+   * Forget whose copy a deleted workspace held, signed in or not. One that
+   * fails keeps its record, which keeps the project out of the deletes below.
+   */
   const settleAsideRecords = async () => {
     for (const projectId of await asideProjectIds()) {
       if (PgExplorer.workspaceNameOf(projectId)) continue;
       if ((await PgWorkspaceRegistry.lists(projectId)) !== false) continue;
-      await settleGoneWorkspace(projectId);
+      try {
+        await settleGoneWorkspace(projectId);
+      } catch (e) {
+        report(`settle the copy set aside of ${projectId}`, e);
+      }
     }
   };
 

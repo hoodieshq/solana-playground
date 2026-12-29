@@ -14,6 +14,7 @@ import { timeoutErrorOf, timeoutSignal } from "@/shared/lib/timeout-signal";
 // tests could not load this module.
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgFs } from "../../../utils/explorer/fs";
+import { tellHandOver } from "../../../utils/explorer/workspace-handover";
 import type { Disposable } from "../../../utils/types";
 import { readAside, vacate } from "./aside-records";
 import { DELETED_REASON } from "./deleted.mjs";
@@ -33,7 +34,15 @@ import {
   settleConflicts,
   withLocalKeypair,
 } from "./merge";
-import { keepTypedWith, setAsideFor } from "./project-aside";
+import {
+  addToCopyOf,
+  dropMark,
+  forgetReturn,
+  keepTypedWith,
+  markReturned,
+  readTypedWith,
+  setAsideFor,
+} from "./project-aside";
 import {
   MAX_PROJECT_BODY_BYTES,
   NO_FILES_REASON,
@@ -1170,8 +1179,7 @@ export class PgProjectSync {
       // project deleted here and delete it from the account.
       // Not where its own copy waits aside, which comes back to it
       if (!(userId in (await readAside(projectId)).copies)) {
-        await PgSyncMark.remove(projectId);
-        await PgSyncBase.clear(projectId);
+        await dropMark(projectId);
       }
       // What was said over the other account's code. An account with a copy
       // of its own keeps its conversation, which is about that copy
@@ -1185,6 +1193,7 @@ export class PgProjectSync {
         PgExplorer.deleteWorkspace(name)
       );
       await vacate(projectId);
+      forgetReturn(projectId);
       PgProjectSync._clear(projectId);
       return true;
     } finally {
@@ -1202,22 +1211,43 @@ export class PgProjectSync {
    * The editor takes typing all the while. Up to the moment it shows `files`,
    * typing is the other account's and is kept with its copy; from then on it is
    * this account's, and `_catchUp` folds it in. The two meet with nothing
-   * awaited in between, so no typing reaches the wrong account.
+   * awaited in between, so no typing reaches the wrong account. Typing during
+   * the rewrite into a file `files` lacks is dropped and reported.
    *
-   * @param before what the workspace held, all of it in the record of copies
+   * @param handOver.before what the workspace held, all of it in the record of copies
    * set aside, unsaved typing included, so that none of it reads as typed
    * into `files`
    */
   static putBackWith =
-    (before: Record<string, string>, files: Record<string, string>) =>
+    ({
+      before,
+      files,
+    }: {
+      before: Record<string, string>;
+      files: Record<string, string>;
+    }) =>
     async (projectId: string, local: string) => {
       PgProjectSync.holdPushes();
       PgProjectSync._bump(projectId);
       try {
+        const owner = PgSession.get()?.id;
+        const isCurrent = local === PgExplorer.currentWorkspaceName;
+        if (isCurrent) await tellHandOver("leave", local);
         const kept = await keepTypedWith(before)(projectId, local);
         const shown = PgProjectSync._showWith(files)(local);
-        await PgExplorer.replaceWorkspaceFiles(local, files);
+        try {
+          await PgExplorer.replaceWorkspaceFiles(local, files);
+        } catch (e) {
+          // The editor goes back to what the workspace held, so what is typed
+          // until the next try is not taken for the returning account's
+          const typed = readTypedWith(shown)(local);
+          PgProjectSync._showWith(kept)(local);
+          if (owner && typed) await addToCopyOf(owner)(projectId, typed);
+          throw e;
+        }
+        if (owner) markReturned(projectId, owner);
         await PgProjectSync._catchUp(local, { ...kept, ...shown }, files);
+        if (isCurrent) await tellHandOver("arrive", local);
       } finally {
         PgProjectSync._bump(projectId);
         PgProjectSync.releasePushes();

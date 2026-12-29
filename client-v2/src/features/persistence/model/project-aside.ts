@@ -4,11 +4,13 @@ import {
   type AsideCopy,
   type AsideRecord,
   isForeignTo,
+  isUnknownOwner,
   readAside,
   unknownOwner,
   updateAsideWith,
   vacate,
 } from "./aside-records";
+import { report } from "./diagnostics";
 import { sameFiles } from "./merge";
 import type { FileHashes } from "./snapshot";
 import { hashFiles, sameUserFiles, snapshotOf } from "./snapshot";
@@ -71,6 +73,54 @@ const isKept = ({ files }: AsideCopy, { copies }: AsideRecord) =>
     Object.values(copies).some((kept) => kept.files[path] === text)
   );
 
+/**
+ * Report work filed under nobody: no account gets it back, so only this and
+ * the record in the browser say it exists
+ */
+const reportIfNobodys = (owner: string, projectId: string) => {
+  if (!isUnknownOwner(owner)) return;
+  report(
+    `set aside ${projectId}: whose copy it is cannot be told, kept for nobody`,
+    undefined
+  );
+};
+
+/**
+ * The account whose whole copy is back in a workspace while the record, which
+ * failed to be written, still says it is being replaced. By project id, and in
+ * memory only: writing it down is what failed
+ */
+const returned = new Map<string, string>();
+
+export const markReturned = (projectId: string, userId: string) =>
+  returned.set(projectId, userId);
+
+export const forgetReturn = (projectId: string) => returned.delete(projectId);
+
+/** Put `files` over those of the copy waiting for `userId` */
+export const addToCopyOf =
+  (userId: string) =>
+  async (projectId: string, files: Record<string, string>) => {
+    await updateAsideWith((record) => {
+      const mine = record.copies[userId];
+      if (!mine) return record;
+      const copy = { ...mine, files: { ...mine.files, ...files } };
+      return { ...record, copies: { ...record.copies, [userId]: copy } };
+    })(projectId);
+    await PgFs.flush();
+  };
+
+/**
+ * Take what the workspace holds into the copy of the account it was returned
+ * to, so the next try does not file that account's later work under nobody
+ */
+const keepReturned = async (projectId: string, name: string) => {
+  const userId = returned.get(projectId);
+  // Another tab may have finished the return, and the files moved on since
+  if (!userId || !(await readAside(projectId)).rewriting) return;
+  await addToCopyOf(userId)(projectId, (await readCopyOf(name)).files);
+};
+
 /** The owner to file a workspace's copy under, as `userId` sets it aside */
 const ownerToFile = async (
   {
@@ -96,8 +146,10 @@ const ownerToFile = async (
  * page that dies in between leaves nothing `userId` could upload.
  *
  * @returns the files the workspace held, all of them kept; `undefined` for a
- * workspace with none, which is one read mid-rewrite. Throws when the copy
- * could not be stored
+ * workspace with none, which is one read mid-rewrite. A return cut short right
+ * after the folder was cleared also reads as none, but the record has every
+ * file then, so that gives an empty map and the return goes on. Throws when
+ * the copy could not be stored
  */
 export const setAsideFor =
   (userId: string) =>
@@ -105,6 +157,7 @@ export const setAsideFor =
     projectId: string,
     name: string
   ): Promise<Record<string, string> | undefined> => {
+    await keepReturned(projectId, name);
     const copy = await readCopyOf(name);
     const record = await readAside(projectId);
     const { occupant, rewriting, copies } = record;
@@ -121,13 +174,16 @@ export const setAsideFor =
     if (!Object.keys(copy.files).length) return undefined;
 
     const owner = await ownerToFile({ userId, projectId, copy }, record);
+    reportIfNobodys(owner, projectId);
     await updateAsideWith((current) => ({
       ...current,
       copies: { ...current.copies, [owner]: copy },
       occupant: owner,
     }))(projectId);
-    // The caller removes the only other copy next, so this one has to be on
-    // disk: `writeConfigFile` only logs a folder tree that was not saved
+    // The caller removes the only other copy next, so this one has to be
+    // stored first: `writeConfigFile` only logs a folder tree that was not
+    // saved. On a full disk both happen in memory, and the disk keeps the
+    // workspace as it was
     await PgFs.flush();
     const landed = (await readAside(projectId)).copies[owner];
     if (!landed || !sameFiles(copy.files, landed.files)) {
@@ -137,15 +193,16 @@ export const setAsideFor =
   };
 
 /** What the editor holds for workspace `name` that is not in `kept` */
-const readTypedWith = (kept: Record<string, string>) => (name: string) => {
-  const buffers = PgExplorer.editorBuffers;
-  return Object.fromEntries(
-    Object.entries(kept).flatMap(([path, text]) => {
-      const typed = buffers?.read(`/${name}/${path}`);
-      return typed === undefined || typed === text ? [] : [[path, typed]];
-    })
-  );
-};
+export const readTypedWith =
+  (kept: Record<string, string>) => (name: string) => {
+    const buffers = PgExplorer.editorBuffers;
+    return Object.fromEntries(
+      Object.entries(kept).flatMap(([path, text]) => {
+        const typed = buffers?.read(`/${name}/${path}`);
+        return typed === undefined || typed === text ? [] : [[path, typed]];
+      })
+    );
+  };
 
 /**
  * Keep what was typed into workspace `name` since `kept`, its copy, was set
@@ -167,11 +224,26 @@ export const keepTypedWith =
       // Another copy than the one just kept is never written over
       const owner =
         held && sameFiles(held.files, kept) ? occupant : unknownOwner();
+      reportIfNobodys(owner, projectId);
       return { ...record, copies: { ...copies, [owner]: { name, files } } };
     })(projectId);
     await PgFs.flush();
     return keepTypedWith(files)(projectId, name);
   };
+
+/**
+ * Remove the signed-in account's mark and base of a project whose workspace is
+ * not its own. Throws while the mark is still there: with no workspace, the
+ * next delete event would read it as this account's project deleted here, and
+ * delete it from the account.
+ */
+export const dropMark = async (projectId: string) => {
+  await PgSyncMark.remove(projectId);
+  if (await PgSyncMark.exists(projectId)) {
+    throw new Error(`the mark of ${projectId} was not removed`);
+  }
+  await PgSyncBase.clear(projectId);
+};
 
 /**
  * Forget whose files a workspace held, now that it is gone.
@@ -186,11 +258,8 @@ export const settleGoneWorkspace = async (projectId: string) => {
   const userId = currentUserId();
   const { copies } = await readAside(projectId);
   if (userId && !(userId in copies) && (await isForeignTo(userId, projectId))) {
-    await PgSyncMark.remove(projectId);
-    if (await PgSyncMark.exists(projectId)) {
-      throw new Error(`the mark of ${projectId} was not removed`);
-    }
-    await PgSyncBase.clear(projectId);
+    await dropMark(projectId);
   }
   await vacate(projectId);
+  forgetReturn(projectId);
 };

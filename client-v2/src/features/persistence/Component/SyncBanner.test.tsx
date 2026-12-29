@@ -386,6 +386,8 @@ describe("SyncBanner titles and actions", () => {
       hasOwnCopy,
     });
     vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue("Renamed");
+    // The account has none of its own, unless a test says otherwise
+    vi.spyOn(PgProjectSync, "read").mockResolvedValue("gone");
     PgTutorial.all = [{ name: "Hello" }] as typeof PgTutorial.all;
     await act(async () => root.render(<SyncBanner />));
   };
@@ -468,15 +470,47 @@ describe("SyncBanner titles and actions", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it("opens nothing when the account's own copy did not come", async () => {
-    vi.spyOn(PgProjectSync, "resolve").mockResolvedValue(true);
-    const open = vi.spyOn(PgTutorial, "open").mockResolvedValue(undefined);
-    await mountOtherAccount(true);
-    vi.mocked(PgExplorer.workspaceNameOf).mockReturnValue(undefined);
-    await press();
+  it.each([true, false])(
+    "opens nothing when the account's own copy did not come (offered: %s)",
+    async (hasOwnCopy) => {
+      vi.spyOn(PgProjectSync, "resolve").mockResolvedValue(true);
+      const open = vi.spyOn(PgTutorial, "open").mockResolvedValue(undefined);
+      await mountOtherAccount(hasOwnCopy);
+      // It is on the server, and only the download failed
+      vi.mocked(PgProjectSync.read).mockResolvedValue({
+        id: "tut:hello",
+        name: "Hello",
+        kind: "tutorial",
+        updatedAt: "t1",
+        snapshot: { files: {} },
+      });
+      vi.mocked(PgExplorer.workspaceNameOf).mockReturnValue(undefined);
+      await press();
 
-    expect(open).not.toHaveBeenCalled();
-    expect(report).toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+      expect(report).toHaveBeenCalled();
+    }
+  );
+
+  it("says it failed when the page never leaves the removed tutorial", async () => {
+    Object.defineProperty(PgTutorial, "current", {
+      configurable: true,
+      get: () => ({ name: "Hello" }),
+    });
+    try {
+      vi.spyOn(PgProjectSync, "resolve").mockResolvedValue(true);
+      const open = vi.spyOn(PgTutorial, "open").mockResolvedValue(undefined);
+      await mountOtherAccount(false);
+      vi.mocked(PgExplorer.workspaceNameOf).mockReturnValue(undefined);
+      let now = 0;
+      vi.spyOn(Date, "now").mockImplementation(() => (now += 6000));
+      await press();
+
+      expect(open).not.toHaveBeenCalled();
+      expect(report).toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(PgTutorial, "current");
+    }
   });
 
   it("opens nothing when the copy could not be set aside", async () => {

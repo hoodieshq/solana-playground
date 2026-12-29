@@ -10,7 +10,11 @@ import {
   vacate,
 } from "./aside-records";
 import { report } from "./diagnostics";
-import { setAsideFor, settleGoneWorkspace } from "./project-aside";
+import {
+  forgetReturn,
+  setAsideFor,
+  settleGoneWorkspace,
+} from "./project-aside";
 import type { Conflict, ServerProject } from "./project-sync";
 import {
   freeName,
@@ -495,30 +499,36 @@ const giveBackWith =
     // Read mid-rewrite: replaced now, what it holds would be lost
     if (!before) throw new Error("the workspace read as empty");
 
+    // Before the files move, so a claim that fails changes nothing. With no
+    // mark, only a claim can say the project is this account's: the other one
+    // may have a mark for the id by now
+    const hasMark = await PgSyncMark.exists(projectId);
+    if (!hasMark && !(await PgSyncClaim.claim(projectId))) {
+      throw new Error("the claim was not stored");
+    }
+
     // Before the first write to the workspace, so that a pass that dies during
     // it is known by the next one, which would take the files for work
     await updateAsideWith((record) => ({ ...record, rewriting: true }))(
       projectId
     );
     if (local) {
-      await PgProjectSync.putBackWith(before, mine.files)(projectId, local);
+      // Read again: an earlier try's typing may have been added to it
+      const { copies } = await readAside(projectId);
+      const { files } = copies[userId] ?? mine;
+      await PgProjectSync.putBackWith({ before, files })(projectId, local);
       result.replaced.push(local);
     } else {
       result.imported.push(await importCopy(projectId, mine));
     }
 
-    if (await PgSyncMark.exists(projectId)) {
-      await PgSyncMark.markDirty(projectId);
-    } else if (!(await PgSyncClaim.claim(projectId))) {
-      // With no mark, only a claim can say it is this account's: the other one
-      // may have a mark for the id by now. The next pass tries again
-      throw new Error("the claim was not stored");
-    }
+    if (hasMark) await PgSyncMark.markDirty(projectId);
 
     await updateAsideWith(({ copies }) => {
       const { [userId]: _given, ...rest } = copies;
       return { copies: rest, occupant: userId };
     })(projectId);
+    forgetReturn(projectId);
     PgProjectSync.settleOtherAccount(projectId);
   };
 
@@ -742,7 +752,7 @@ const importFresh = async (
   // A tutorial restarted under the same id must not inherit an old base
   await PgSyncBase.clear(projectId);
   const userId = currentUserId();
-  if (userId) await occupy(projectId, userId);
+  if (userId) await occupy(userId, projectId);
 
   return name;
 };

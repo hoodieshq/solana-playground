@@ -13,6 +13,7 @@ import { PgRouter } from "../../../utils/router";
 import { PgTutorial } from "../../../utils/tutorial";
 import { PgView } from "../../../utils/view";
 import { RenameWorkspace } from "../../../views/sidebar/explorer/Component/Modals/RenameWorkspace";
+import { report } from "../model/diagnostics";
 import { tutorialProjectId } from "../model/project-id";
 import { reconcile } from "../model/project-restore";
 import type { Conflict, ConflictKind, Resolution } from "../model/project-sync";
@@ -191,25 +192,16 @@ const LEAVE_TIMEOUT_MS = 5000;
  * The removal navigates away without being awaited, and until the router
  * hears of it `PgTutorial.open` takes the tutorial for open and does nothing,
  * which left the user on Home.
+ *
+ * @returns whether the page left in time
  */
-const leftTutorial = async (name: string) => {
+const leftTutorial = async (name: string): Promise<boolean> => {
   const deadline = Date.now() + LEAVE_TIMEOUT_MS;
-  while (PgTutorial.current?.name === name && Date.now() < deadline) {
+  while (PgTutorial.current?.name === name) {
+    if (Date.now() >= deadline) return false;
     await PgCommon.sleep(20);
   }
-};
-
-/**
- * Free a tutorial's id from the other account's copy, then run a pass, which
- * brings down the account's own copy where it has one
- */
-const freeTutorial = async (projectId: string) => {
-  const shown = PgTutorial.current?.name;
-  if (!(await PgProjectSync.resolve(projectId, "start-over"))) {
-    throw new Error(`start over ${projectId}: the copy here was not set aside`);
-  }
-  if (shown) await leftTutorial(shown);
-  await reconcile();
+  return true;
 };
 
 /**
@@ -224,26 +216,45 @@ const openWorkspace = async (name: string) => {
   await PgRouter.navigate("/");
 };
 
-/** Open the tutorial from its beginning, unless a copy came down after all */
-const startOver = async (projectId: string) => {
+/** Report `message` and throw it, for the button to say that it failed */
+const fail = (message: string): never => {
+  const error = new Error(message);
+  report(message, error);
+  throw error;
+};
+
+/**
+ * Free a tutorial's id from the other account's copy, run a pass, which brings
+ * down the account's own copy where it has one, and open what the account has:
+ * that copy, or the tutorial from its beginning. Whether it has one is asked
+ * now, not taken from the question, which a refused push raises without
+ * knowing.
+ */
+const takeOver = async (projectId: string) => {
   // By the id: the other account may have renamed its workspace
   const tutorial = PgTutorial.all.find(
     ({ name }) => tutorialProjectId(name) === projectId
   );
   if (!tutorial) throw new Error(`start over ${projectId}: no such tutorial`);
-  await freeTutorial(projectId);
-  const local = PgExplorer.workspaceNameOf(projectId);
-  await (local ? openWorkspace(local) : PgTutorial.open(tutorial.name));
-};
 
-/** Open the tutorial as the account has it */
-const openOwnCopy = async (projectId: string) => {
-  await freeTutorial(projectId);
-  const name = PgExplorer.workspaceNameOf(projectId);
-  // Opened now, the tutorial would look as if this account never started it
-  if (!name)
-    throw new Error(`open ${projectId}: the account's copy did not come`);
-  await openWorkspace(name);
+  const shown = PgTutorial.current?.name;
+  if (!(await PgProjectSync.resolve(projectId, "start-over"))) {
+    throw new Error(`start over ${projectId}: the tutorial was not freed`);
+  }
+  // Still there when the leftover had gone back to its owner already
+  const isRemoved = !PgExplorer.workspaceNameOf(projectId);
+  const hasLeft = !shown || !isRemoved || (await leftTutorial(shown));
+  await reconcile();
+  if (!hasLeft) fail(`start over ${projectId}: the page did not leave`);
+
+  const local = PgExplorer.workspaceNameOf(projectId);
+  if (local) return openWorkspace(local);
+  // Opened from its beginning, the tutorial would look as if this account
+  // never started it
+  if ((await PgProjectSync.read(projectId)) !== "gone") {
+    fail(`start over ${projectId}: the account's copy did not come`);
+  }
+  await PgTutorial.open(tutorial.name);
 };
 
 /**
@@ -330,12 +341,12 @@ const SyncBanner = () => {
         };
       case "start-over":
         return {
-          run: () => startOver(projectId),
+          run: () => takeOver(projectId),
           failure: "start the tutorial over",
         };
       case "open-own-copy":
         return {
-          run: () => openOwnCopy(projectId),
+          run: () => takeOver(projectId),
           failure: "open your copy",
         };
       case "answer":

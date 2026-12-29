@@ -13,6 +13,7 @@ import { PgExplorer } from "../explorer";
 import { PgWorkspace } from "../explorer/workspace";
 import { writeWorkspaceFile } from "../explorer/workspace-file";
 import { logSaveFailure } from "../explorer/workspace-folderless";
+import { onHandOver } from "../explorer/workspace-handover";
 import { PgRouter } from "../router";
 import type {
   TutorialData,
@@ -118,6 +119,14 @@ const onDidInit = () => {
       // because it's an `updatable` field with custom storage
       if (PgTutorial.page) PgTutorial.pageNumber = PgTutorial.page;
     }, [PgTutorial.onDidChangeCurrent, PgTutorial.onDidChangePage]),
+
+    // Another account's files are in the workspace now: its page and
+    // completion, not the ones in memory, are what the next page change saves
+    onHandOver({
+      arrive: async (name) => {
+        if (PgTutorial.current?.name === name) await PgTutorial.refresh();
+      },
+    }),
   ];
 
   return {

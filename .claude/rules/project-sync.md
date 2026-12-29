@@ -90,8 +90,8 @@ when a session reads a file matching the `paths` in the frontmatter.
   `/.config/sync/` for the same reason as the bases); without the claim, a
   tutorial started after another account's copy was released never uploads.
   `PgSyncMark.write`/`remove` drop the claim, and `settleLocalDeletes` drops
-  a deleted workspace's for every account, signed in or not, so no claim
-  outlives its workspace past the next delete.
+  a deleted workspace's for every account, signed in or not. The claim of an
+  account whose copy was set aside stays while the id is free or taken again.
 - **Projects are stored one row per file** (`project_files`). A `jsonb`
   snapshot was rewritten whole on every save: ~55x the WAL of a row per file
   for a one-file edit. `PUT /api/projects` takes either `files` (whole set;
@@ -363,8 +363,10 @@ when a session reads a file matching the `paths` in the frontmatter.
   the banner (`other-account`) offers to start over. The copy then moves to
   `/.config/projects-aside/<projectId>.json` (`model/aside-records.ts`) and is
   read back there with the folder tree saved. Only then is the workspace
-  removed, with pushes held, inside `whileSigningOut` and after the account's
-  own mark, or the delete event would delete the account's copy on the server.
+  removed, with pushes held, inside `whileSigningOut`, and after the signed-in
+  account's mark and base are gone (kept when its own copy waits aside), or the
+  delete event would delete that account's copy on the server. A mark that does
+  not go stops the removal (`dropMark`).
   `giveBackCopies` (`project-restore.ts`) returns it at the start of the first
   account's next pass.
 - **The record says whose files the workspace holds, before they move.** Both
@@ -375,9 +377,17 @@ when a session reads a file matching the `paths` in the frontmatter.
   written since and is kept. Drop either one early and a tab that closes there
   leaves one account's files looking like the other's work (`isForeignTo`).
   Every path that uploads, adopts or deletes by a mark skips such a project.
-- **A deleted workspace that held another account's copy takes this account's
-  mark with it** (`settleGoneWorkspace`), before the record forgets whose it was. A
-  mark left behind reads as this account's project deleted here.
+- **A deleted workspace that held another account's copy takes the signed-in
+  account's mark with it** (`settleGoneWorkspace`), before the record forgets
+  whose it was, unless that account's own copy waits aside and needs the mark
+  when it returns. A mark left behind reads as this account's project deleted
+  here.
+- **A return changes what memory holds, not only the files.** The editor shows
+  the returning copy before the store has it, and the old files again when the
+  store refuses, so typing always goes to the account whose text is on screen
+  (`putBackWith`). Whatever saves a workspace's state from memory listens to
+  `onHandOver` (`utils/explorer/workspace-handover.ts`), or it writes one
+  account's progress over the other's.
 - **A copy nobody can be named for is kept under `~unknown:` and given to no
   account**: several marks and no single match, an account that already has a
   copy waiting, or files written into a half-replaced workspace.

@@ -39,6 +39,7 @@ import hello from "../../../tutorials/hello-anchor/tutorial.json";
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { writeWorkspaceFile } from "../../../utils/explorer/workspace-file";
 import { WorkspaceFolderlessError } from "../../../utils/explorer/workspace-folderless";
+import { tellHandOver } from "../../../utils/explorer/workspace-handover";
 import { PgTutorial } from "../../../utils/tutorial/tutorial";
 import type { Disposable } from "../../../utils/types";
 import { PgView } from "../../../utils/view";
@@ -768,6 +769,36 @@ describe("PgConversation", () => {
     switchWorkspace(NAME);
     await settle();
     expect(PgConversation.state.engine.progress.startedAt).toBe(5);
+  });
+
+  it("drops an act still running when another account's files take the workspace", async () => {
+    let release: (r: RunResult) => void = () => {};
+    const runner: Runner = {
+      run: () =>
+        new Promise<RunResult>((r) => {
+          release = r;
+        }),
+    };
+    open(NAME, { runner });
+    await settle();
+    PgConversation.start();
+    await settle();
+    PgConversation.pick("s1.q1", 1);
+    await settle();
+    PgConversation.act("s1.build");
+    await settle();
+
+    await tellHandOver("leave", NAME);
+    const theirs = freshProgress();
+    theirs.startedAt = 5;
+    file = { [STORAGE_KEY]: theirs };
+    switchWorkspace(NAME);
+    await settle();
+    release(OK_BUILD);
+    await settle();
+
+    expect(PgConversation.state.engine.progress).toEqual(theirs);
+    expect(file).toEqual({ [STORAGE_KEY]: theirs });
   });
 
   it("a reload whose read an act overtook keeps the act, not the older save", async () => {

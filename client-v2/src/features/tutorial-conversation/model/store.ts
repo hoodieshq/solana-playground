@@ -8,6 +8,7 @@ import { createLogger } from "@/shared/lib/logger";
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { writeWorkspaceFile } from "../../../utils/explorer/workspace-file";
 import { isFolderlessWrite } from "../../../utils/explorer/workspace-folderless";
+import { onHandOver } from "../../../utils/explorer/workspace-handover";
 import { PgTutorial, storageDataPath } from "../../../utils/tutorial/tutorial";
 import type { Disposable } from "../../../utils/types";
 import { PgView } from "../../../utils/view";
@@ -510,6 +511,16 @@ export class PgConversation {
     const subs: Disposable[] = [
       PgExplorer.onDidSwitchWorkspace(() => {
         void PgConversation._load();
+      }),
+      // Another account's files come under this name: an act still running is
+      // the leaving account's, and its result must not be saved over them.
+      // The re-open that follows loads theirs
+      onHandOver({
+        leave: async (name) => {
+          if (PgConversation._state.context?.definition.name !== name) return;
+          PgConversation._set(INITIAL_CONVERSATION_STATE);
+          await PgConversation._persisting.get(name);
+        },
       }),
     ];
     void PgConversation._load();

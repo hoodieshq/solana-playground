@@ -873,6 +873,51 @@ describe("deleting a workspace here", () => {
     });
   });
 
+  it("still deletes one project when another's record cannot be settled", async () => {
+    const aside = "/.config/projects-aside/tut%3Ahello.json";
+    vi.spyOn(PgSession, "get").mockReturnValue({ id: "bob" } as never);
+    const record: AsideRecord = { copies: {}, occupant: "ada" };
+    stored().set(aside, JSON.stringify(record));
+    marked(["tut:hello", "p1"]);
+    // The tutorial's mark never goes, so whose it was stays recorded
+    vi.spyOn(PgSyncMark, "remove").mockResolvedValue(undefined);
+    vi.spyOn(PgThreadIndex, "forget").mockResolvedValue(true);
+    vi.spyOn(PgExplorer, "workspaceNameOf").mockReturnValue(undefined);
+    const remove = vi
+      .spyOn(PgProjectSync, "remove")
+      .mockResolvedValue(true as never);
+    registered([]);
+
+    effect = projectSync();
+    dispatch(PgExplorer.events.ON_DID_DELETE_WORKSPACE);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(remove.mock.calls).toEqual([["p1"]]);
+    expect(stored().has(aside)).toBe(true);
+    stored().clear();
+  });
+
+  it("records whose a tutorial started here is, beside a copy set aside", async () => {
+    const aside = "/.config/projects-aside/tut%3Ahello.json";
+    vi.spyOn(PgSession, "get").mockReturnValue({ id: "bob" } as never);
+    const copies = { ada: { name: "Hello", files: { "a.rs": "ada" } } };
+    const record: AsideRecord = { copies };
+    stored().set(aside, JSON.stringify(record));
+
+    effect = projectSync();
+    PgCommon.createAndDispatchCustomEvent<CreatedWorkspace>(
+      PgExplorer.events.ON_DID_CREATE_WORKSPACE,
+      { id: "tut:hello", imported: false }
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(JSON.parse(stored().get(aside) ?? "")).toEqual({
+      copies,
+      occupant: "bob",
+    });
+    stored().clear();
+  });
+
   it("asks again before each delete: another may have settled the project meanwhile", async () => {
     vi.spyOn(PgSyncMark, "projectIds").mockResolvedValue(["slow", "settled"]);
     const marks = new Set(["slow", "settled"]);
