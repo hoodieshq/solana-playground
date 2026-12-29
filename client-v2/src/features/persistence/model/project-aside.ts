@@ -15,8 +15,8 @@ import { sameFiles } from "./merge";
 import type { FileHashes } from "./snapshot";
 import { hashFiles, sameUserFiles, snapshotOf } from "./snapshot";
 import { PgSyncBase } from "./sync-base";
-import { currentUserId, PgSyncClaim } from "./sync-claim";
-import { PgSyncMark } from "./sync-mark";
+import { PgSyncClaim } from "./sync-claim";
+import { markUserId, PgSyncMark } from "./sync-mark";
 
 /**
  * Whose copy a workspace holds, when it is not `userId`'s.
@@ -27,30 +27,24 @@ import { PgSyncMark } from "./sync-mark";
  * another's account on its next sign-in. A tutorial started signed out goes to
  * that only account too, as it does when the account signs in on it.
  */
-const ownerOf = async ({
-  userId,
-  projectId,
-  hashes,
-}: {
-  userId: string;
-  projectId: string;
-  hashes: FileHashes;
-}): Promise<string> => {
-  const owners = [
-    ...new Set([
-      ...(await PgSyncMark.readOwnersOf(projectId)),
-      ...(await PgSyncClaim.readOwnersOf(projectId)),
-    ]),
-  ].filter((owner) => owner !== userId);
-  if (owners.length === 1) return owners[0];
+const ownerWith =
+  (userId: string) =>
+  async (projectId: string, hashes: FileHashes): Promise<string> => {
+    const owners = [
+      ...new Set([
+        ...(await PgSyncMark.readOwnersOf(projectId)),
+        ...(await PgSyncClaim.readOwnersOf(projectId)),
+      ]),
+    ].filter((owner) => owner !== userId);
+    if (owners.length === 1) return owners[0];
 
-  const matching: string[] = [];
-  for (const owner of owners) {
-    const agreed = await PgSyncMark.readFilesOf(owner, projectId);
-    if (agreed && sameUserFiles(agreed, hashes)) matching.push(owner);
-  }
-  return matching.length === 1 ? matching[0] : unknownOwner();
-};
+    const matching: string[] = [];
+    for (const owner of owners) {
+      const agreed = await PgSyncMark.readFilesOf(owner, projectId);
+      if (agreed && sameUserFiles(agreed, hashes)) matching.push(owner);
+    }
+    return matching.length === 1 ? matching[0] : unknownOwner();
+  };
 
 /** A workspace's files, with typing the editor has not saved yet */
 const readCopyOf = async (name: string): Promise<AsideCopy> => {
@@ -98,7 +92,7 @@ export const markReturned = (projectId: string, userId: string) =>
 export const forgetReturn = (projectId: string) => returned.delete(projectId);
 
 /** Put `files` over those of the copy waiting for `userId` */
-export const addToCopyOf =
+export const addToCopyFor =
   (userId: string) =>
   async (projectId: string, files: Record<string, string>) => {
     await updateAsideWith((record) => {
@@ -118,26 +112,23 @@ const keepReturned = async (projectId: string, name: string) => {
   const userId = returned.get(projectId);
   // Another tab may have finished the return, and the files moved on since
   if (!userId || !(await readAside(projectId)).rewriting) return;
-  await addToCopyOf(userId)(projectId, (await readCopyOf(name)).files);
+  // Added, not replaced: a file deleted since comes back, but none is lost to a
+  // workspace another tab left half written
+  await addToCopyFor(userId)(projectId, (await readCopyOf(name)).files);
 };
 
 /** The owner to file a workspace's copy under, as `userId` sets it aside */
-const ownerToFile = async (
-  {
-    userId,
-    projectId,
-    copy,
-  }: { userId: string; projectId: string; copy: AsideCopy },
-  { copies, occupant, rewriting }: AsideRecord
-): Promise<string> => {
-  // Written into a workspace half one account's and half another's
-  if (rewriting || occupant === userId) return unknownOwner();
-  const owner =
-    occupant ??
-    (await ownerOf({ userId, projectId, hashes: await hashFiles(copy) }));
-  // A copy already kept for that account is never written over
-  return owner in copies ? unknownOwner() : owner;
-};
+const ownerToFileWith =
+  (userId: string) =>
+  ({ copies, occupant, rewriting }: AsideRecord) =>
+  async (projectId: string, copy: AsideCopy): Promise<string> => {
+    // Written into a workspace half one account's and half another's
+    if (rewriting || occupant === userId) return unknownOwner();
+    const owner =
+      occupant ?? (await ownerWith(userId)(projectId, await hashFiles(copy)));
+    // A copy already kept for that account is never written over
+    return owner in copies ? unknownOwner() : owner;
+  };
 
 /**
  * Keep the copy in workspace `name` for the account it belongs to, so that
@@ -173,7 +164,7 @@ export const setAsideFor =
     }
     if (!Object.keys(copy.files).length) return undefined;
 
-    const owner = await ownerToFile({ userId, projectId, copy }, record);
+    const owner = await ownerToFileWith(userId)(record)(projectId, copy);
     reportIfNobodys(owner, projectId);
     await updateAsideWith((current) => ({
       ...current,
@@ -255,7 +246,8 @@ export const dropMark = async (projectId: string) => {
  * account's copy waits aside: it needs its mark when it returns.
  */
 export const settleGoneWorkspace = async (projectId: string) => {
-  const userId = currentUserId();
+  // An ended session's too: its mark is still here
+  const userId = markUserId();
   const { copies } = await readAside(projectId);
   if (userId && !(userId in copies) && (await isForeignTo(userId, projectId))) {
     await dropMark(projectId);

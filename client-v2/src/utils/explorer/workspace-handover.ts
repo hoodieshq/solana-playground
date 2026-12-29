@@ -12,8 +12,11 @@ export interface HandOverListener {
    * once no save of it is under way
    */
   leave?(name: string): Promise<void> | void;
-  /** The arriving account's files are in place, and the workspace re-opened */
-  arrive?(name: string): Promise<void> | void;
+  /**
+   * It is over: the workspace holds the arriving account's files, or, when
+   * that failed, the ones it held. Read them again
+   */
+  settle?(name: string): Promise<void> | void;
 }
 
 const listeners = new Set<HandOverListener>();

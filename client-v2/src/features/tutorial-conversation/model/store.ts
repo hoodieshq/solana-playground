@@ -513,13 +513,20 @@ export class PgConversation {
         void PgConversation._load();
       }),
       // Another account's files come under this name: an act still running is
-      // the leaving account's, and its result must not be saved over them.
-      // The re-open that follows loads theirs
+      // the leaving account's, and its result must not be saved over them
       onHandOver({
         leave: async (name) => {
           if (PgConversation._state.context?.definition.name !== name) return;
           PgConversation._set(INITIAL_CONVERSATION_STATE);
           await PgConversation._persisting.get(name);
+        },
+        // The re-open loads the files that arrived. When they did not, nothing
+        // re-opens, and the lesson would stay on its loading state
+        settle: async (name) => {
+          if (PgConversation._state.context) return;
+          if (PgExplorer.currentWorkspaceName === name) {
+            await PgConversation._load();
+          }
         },
       }),
     ];

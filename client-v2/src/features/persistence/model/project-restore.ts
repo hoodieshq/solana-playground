@@ -1,4 +1,5 @@
 import { PgExplorer } from "../../../utils/explorer/explorer";
+import { tellHandOver } from "../../../utils/explorer/workspace-handover";
 import { PgAccountList } from "./account-list";
 import {
   type AsideCopy,
@@ -12,6 +13,7 @@ import {
 import { report } from "./diagnostics";
 import {
   forgetReturn,
+  markReturned,
   setAsideFor,
   settleGoneWorkspace,
 } from "./project-aside";
@@ -491,6 +493,26 @@ const giveBackCopies = async (
 
 const giveBackWith =
   (userId: string, result: SyncResult) => async (projectId: string) => {
+    if (!(userId in (await readAside(projectId)).copies)) return;
+
+    const giveBack = replaceWith(userId, result);
+    const local = PgExplorer.workspaceNameOf(projectId);
+    if (!local || local !== PgExplorer.currentWorkspaceName) {
+      return giveBack(projectId);
+    }
+    // Before the workspace is read, so that what the leaving account's page
+    // still saves is in the copy kept for it
+    try {
+      await tellHandOver("leave", local);
+      await giveBack(projectId);
+    } finally {
+      await tellHandOver("settle", local);
+    }
+  };
+
+/** Replace what the workspace holds with the copy waiting for `userId` */
+const replaceWith =
+  (userId: string, result: SyncResult) => async (projectId: string) => {
     const mine = (await readAside(projectId)).copies[userId];
     if (!mine) return;
 
@@ -516,10 +538,12 @@ const giveBackWith =
       // Read again: an earlier try's typing may have been added to it
       const { copies } = await readAside(projectId);
       const { files } = copies[userId] ?? mine;
-      await PgProjectSync.putBackWith({ before, files })(projectId, local);
+      await PgProjectSync.putBackWith(before)(files)(projectId, local);
       result.replaced.push(local);
     } else {
-      result.imported.push(await importCopy(projectId, mine));
+      const name = await importCopy(projectId, mine);
+      markReturned(projectId, userId);
+      result.imported.push(name);
     }
 
     if (hasMark) await PgSyncMark.markDirty(projectId);

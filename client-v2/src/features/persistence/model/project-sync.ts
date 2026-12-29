@@ -14,7 +14,6 @@ import { timeoutErrorOf, timeoutSignal } from "@/shared/lib/timeout-signal";
 // tests could not load this module.
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgFs } from "../../../utils/explorer/fs";
-import { tellHandOver } from "../../../utils/explorer/workspace-handover";
 import type { Disposable } from "../../../utils/types";
 import { readAside, vacate } from "./aside-records";
 import { DELETED_REASON } from "./deleted.mjs";
@@ -35,7 +34,7 @@ import {
   withLocalKeypair,
 } from "./merge";
 import {
-  addToCopyOf,
+  addToCopyFor,
   dropMark,
   forgetReturn,
   keepTypedWith,
@@ -145,18 +144,20 @@ const trimmedName = <T extends ServerProject>(project: T): T =>
 /**
  * What kind of question the user is being asked.
  *
- * The first two are about which copy of a project to keep:
+ * Two are about which copy of a project to keep:
  *
  * - `divergent`: both sides moved. Keep this device's copy, or take the other.
  * - `deleted-elsewhere`: the project was deleted on another device, but this
  *   one holds work that never got uploaded. Finish the delete, or keep the
  *   work as a project of its own.
  *
+ * One is about whose the project is:
+ *
  * - `other-account`: a tutorial another account on this browser started, whose
  *   copy holds the id this account needs. Raised for tutorials only: any other
  *   project's id is its own, so there is nothing to start over.
  *
- * The other two are not about versions at all -- the server refused the upload
+ * The last two are not about versions at all -- the server refused the upload
  * outright, for a reason only the user can clear:
  *
  * - `name-taken`: another live project in this account already holds this
@@ -1214,27 +1215,23 @@ export class PgProjectSync {
    * awaited in between, so no typing reaches the wrong account. Typing during
    * the rewrite into a file `files` lacks is dropped and reported.
    *
-   * @param handOver.before what the workspace held, all of it in the record of copies
+   * @param before what the workspace held, all of it in the record of copies
    * set aside, unsaved typing included, so that none of it reads as typed
    * into `files`
    */
   static putBackWith =
-    ({
-      before,
-      files,
-    }: {
-      before: Record<string, string>;
-      files: Record<string, string>;
-    }) =>
+    (before: Record<string, string>) =>
+    (files: Record<string, string>) =>
     async (projectId: string, local: string) => {
       PgProjectSync.holdPushes();
       PgProjectSync._bump(projectId);
       try {
         const owner = PgSession.get()?.id;
-        const isCurrent = local === PgExplorer.currentWorkspaceName;
-        if (isCurrent) await tellHandOver("leave", local);
         const kept = await keepTypedWith(before)(projectId, local);
         const shown = PgProjectSync._showWith(files)(local);
+        // An earlier return's account is not whose files a cut-short rewrite
+        // leaves; what that entry protected is in the record by now
+        forgetReturn(projectId);
         try {
           await PgExplorer.replaceWorkspaceFiles(local, files);
         } catch (e) {
@@ -1242,12 +1239,11 @@ export class PgProjectSync {
           // until the next try is not taken for the returning account's
           const typed = readTypedWith(shown)(local);
           PgProjectSync._showWith(kept)(local);
-          if (owner && typed) await addToCopyOf(owner)(projectId, typed);
+          if (owner && typed) await addToCopyFor(owner)(projectId, typed);
           throw e;
         }
         if (owner) markReturned(projectId, owner);
         await PgProjectSync._catchUp(local, { ...kept, ...shown }, files);
-        if (isCurrent) await tellHandOver("arrive", local);
       } finally {
         PgProjectSync._bump(projectId);
         PgProjectSync.releasePushes();

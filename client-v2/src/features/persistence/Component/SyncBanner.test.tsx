@@ -482,7 +482,7 @@ describe("SyncBanner titles and actions", () => {
         name: "Hello",
         kind: "tutorial",
         updatedAt: "t1",
-        snapshot: { files: {} },
+        snapshot: { files: { "src/lib.rs": "mine" } },
       });
       vi.mocked(PgExplorer.workspaceNameOf).mockReturnValue(undefined);
       await press();
@@ -491,6 +491,24 @@ describe("SyncBanner titles and actions", () => {
       expect(report).toHaveBeenCalled();
     }
   );
+
+  it("starts the tutorial over when the account's row holds no files", async () => {
+    vi.spyOn(PgProjectSync, "resolve").mockResolvedValue(true);
+    const open = vi.spyOn(PgTutorial, "open").mockResolvedValue(undefined);
+    await mountOtherAccount(false);
+    // Made by a chat before the code ever uploaded
+    vi.mocked(PgProjectSync.read).mockResolvedValue({
+      id: "tut:hello",
+      name: "Hello",
+      kind: "tutorial",
+      updatedAt: "t1",
+      snapshot: { files: {} },
+    });
+    vi.mocked(PgExplorer.workspaceNameOf).mockReturnValue(undefined);
+    await press();
+
+    expect(open).toHaveBeenCalledWith("Hello");
+  });
 
   it("says it failed when the page never leaves the removed tutorial", async () => {
     Object.defineProperty(PgTutorial, "current", {

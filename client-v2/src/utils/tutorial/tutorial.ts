@@ -123,7 +123,7 @@ const onDidInit = () => {
     // Another account's files are in the workspace now: its page and
     // completion, not the ones in memory, are what the next page change saves
     onHandOver({
-      arrive: async (name) => {
+      settle: async (name) => {
         if (PgTutorial.current?.name === name) await PgTutorial.refresh();
       },
     }),

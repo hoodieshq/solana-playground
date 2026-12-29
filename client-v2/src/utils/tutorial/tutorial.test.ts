@@ -80,7 +80,7 @@ describe("PgTutorial, its workspace given to another account", () => {
       expect(PgTutorial.completed).toBe(false);
 
       saved = { pageNumber: 5, completed: true };
-      await tellHandOver("arrive", name);
+      await tellHandOver("settle", name);
 
       expect(PgTutorial.completed).toBe(true);
       expect(PgTutorial.pageNumber).toBe(5);

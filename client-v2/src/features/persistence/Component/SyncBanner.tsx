@@ -17,7 +17,7 @@ import { report } from "../model/diagnostics";
 import { tutorialProjectId } from "../model/project-id";
 import { reconcile } from "../model/project-restore";
 import type { Conflict, ConflictKind, Resolution } from "../model/project-sync";
-import { PgProjectSync } from "../model/project-sync";
+import { isUsableSnapshot, PgProjectSync } from "../model/project-sync";
 import { MAX_PROJECT_BODY_LABEL } from "../model/project-write.mjs";
 import { persistenceTelemetry } from "../model/telemetry";
 import { ConflictResolver } from "../ui/ConflictResolver";
@@ -184,7 +184,7 @@ const promptFor = (conflict: Conflict) =>
     actions: Action[] | ((conflict: Conflict) => Action[]);
   };
 
-/** How long `leftTutorial` waits for the page to move */
+/** How long `hasLeftTutorial` waits for the page to move */
 const LEAVE_TIMEOUT_MS = 5000;
 
 /**
@@ -195,7 +195,7 @@ const LEAVE_TIMEOUT_MS = 5000;
  *
  * @returns whether the page left in time
  */
-const leftTutorial = async (name: string): Promise<boolean> => {
+const hasLeftTutorial = async (name: string): Promise<boolean> => {
   const deadline = Date.now() + LEAVE_TIMEOUT_MS;
   while (PgTutorial.current?.name === name) {
     if (Date.now() >= deadline) return false;
@@ -243,15 +243,16 @@ const takeOver = async (projectId: string) => {
   }
   // Still there when the leftover had gone back to its owner already
   const isRemoved = !PgExplorer.workspaceNameOf(projectId);
-  const hasLeft = !shown || !isRemoved || (await leftTutorial(shown));
+  const hasLeft = !shown || !isRemoved || (await hasLeftTutorial(shown));
   await reconcile();
   if (!hasLeft) fail(`start over ${projectId}: the page did not leave`);
 
   const local = PgExplorer.workspaceNameOf(projectId);
   if (local) return openWorkspace(local);
   // Opened from its beginning, the tutorial would look as if this account
-  // never started it
-  if ((await PgProjectSync.read(projectId)) !== "gone") {
+  // never started it. A row with no files is one a chat made, with no code
+  const own = await PgProjectSync.read(projectId);
+  if (!own || (own !== "gone" && isUsableSnapshot(own.snapshot))) {
     fail(`start over ${projectId}: the account's copy did not come`);
   }
   await PgTutorial.open(tutorial.name);

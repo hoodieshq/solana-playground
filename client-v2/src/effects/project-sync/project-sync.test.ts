@@ -863,6 +863,20 @@ describe("deleting a workspace here", () => {
     });
   });
 
+  it("drops the mark of an account whose session ended, too", async () => {
+    vi.spyOn(PgSession, "expiredUser", "get").mockReturnValue({
+      id: "bob",
+    } as never);
+    const after = bobDeletes({ copies: {}, occupant: "ada" });
+    vi.mocked(PgSession.get).mockReturnValue(undefined);
+
+    expect(await after).toEqual({
+      removed: [],
+      mark: false,
+      record: undefined,
+    });
+  });
+
   it("leaves a project alone whose copy waits to be given back", async () => {
     const record = { copies: { bob: { name: "Hello", files: {} } } };
 

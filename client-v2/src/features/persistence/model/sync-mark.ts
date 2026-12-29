@@ -62,7 +62,7 @@ const projectIdOf = (fileName: string) =>
  * ended keeps its account's: without that `markDirty` did nothing, and an edit
  * made meanwhile was skipped by reconcile's cheap path after the next sign-in.
  */
-const currentUserId = () =>
+export const markUserId = () =>
   PgSession.get()?.id ?? PgSession.expiredUser?.id ?? null;
 
 /**
@@ -156,7 +156,7 @@ export interface SyncMark {
 export class PgSyncMark {
   /** @returns the mark, or `null` when this project has never synced here */
   static async read(projectId: string): Promise<SyncMark | null> {
-    const userId = currentUserId();
+    const userId = markUserId();
     if (!userId) return null;
 
     try {
@@ -209,7 +209,7 @@ export class PgSyncMark {
   static async readWholeSnapshotMark(
     projectId: string
   ): Promise<{ updatedAt: string } | undefined> {
-    const userId = currentUserId();
+    const userId = markUserId();
     if (!userId) return undefined;
 
     try {
@@ -295,7 +295,7 @@ export class PgSyncMark {
 
   /** @returns whether the mark was written */
   private static async _write(projectId: string, mark: SyncMark) {
-    const userId = currentUserId();
+    const userId = markUserId();
     if (!userId) return false;
 
     try {
@@ -357,7 +357,7 @@ export class PgSyncMark {
    * otherwise tell the person the account lacks a project it holds.
    */
   static async existsOrThrow(projectId: string): Promise<boolean> {
-    const userId = currentUserId();
+    const userId = markUserId();
     if (!userId) return false;
     return await PgFs.exists(pathOf(userId, projectId));
   }
@@ -369,7 +369,7 @@ export class PgSyncMark {
    */
   static remove(projectId: string) {
     return PgSyncMark._serial(projectId, async () => {
-      const userId = currentUserId();
+      const userId = markUserId();
       if (!userId) return;
 
       let gone = true;
@@ -394,7 +394,7 @@ export class PgSyncMark {
    * different thing from a project that was never uploaded.
    */
   static async projectIds(): Promise<string[]> {
-    const userId = currentUserId();
+    const userId = markUserId();
     if (!userId) return [];
 
     try {
@@ -420,7 +420,7 @@ export class PgSyncMark {
    * synced by anyone, and so fair game for whoever signs in.
    */
   static async ownedByAnother(projectId: string): Promise<boolean> {
-    const userId = currentUserId();
+    const userId = markUserId();
 
     try {
       const owners = await PgSyncMark.readOwnersOf(projectId);
@@ -472,7 +472,7 @@ export class PgSyncMark {
    * aside: the workspace may hold the other account's (`isForeignTo`).
    */
   static async belongsToAnotherAccount(projectId: string): Promise<boolean> {
-    const userId = currentUserId();
+    const userId = markUserId();
     if (userId && (await isForeignTo(userId, projectId))) return true;
     return (
       !(await PgSyncMark.exists(projectId)) &&
@@ -483,7 +483,7 @@ export class PgSyncMark {
 
   /** Drop this account's marks. Test seam, and a way out of a wedged state. */
   static async clear() {
-    const userId = currentUserId();
+    const userId = markUserId();
     if (!userId) return;
 
     try {

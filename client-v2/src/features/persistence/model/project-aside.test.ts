@@ -3,6 +3,7 @@ import type { MockInstance } from "vitest";
 import { PgExplorer } from "../../../utils/explorer/explorer";
 import { PgFs } from "../../../utils/explorer/fs";
 import { PgWorkspace } from "../../../utils/explorer/workspace";
+import { onHandOver } from "../../../utils/explorer/workspace-handover";
 import { isForeignTo, occupy, readAside, vacate } from "./aside-records";
 import { clearFailures, getFailures } from "./diagnostics";
 import { settleGoneWorkspace } from "./project-aside";
@@ -414,6 +415,76 @@ describe("giving the copy back", () => {
     await PgSyncClaim.claim(TUT);
   };
 
+  /** Fail the last write of ada's return, where her copy leaves the record */
+  const refuseTheEnd = () => {
+    const original = PgFs.writeFile.bind(PgFs);
+    return vi.spyOn(PgFs, "writeFile").mockImplementation(async (...args) => {
+      const isEnd =
+        args[0].startsWith(RECORD) &&
+        String(args[1]).includes('"occupant":"ada"');
+      if (isEnd) throw new Error("Quota");
+      return original(...args);
+    });
+  };
+
+  it("keeps the work done after a copy came down whose end was not recorded", async () => {
+    await bobStartedOver();
+    await agreedOn("bob 1");
+    await releaseLocalProjects();
+    signIn("ada");
+    const spy = refuseTheEnd();
+    await reconcile();
+    expect(here()).toBe("ada 2");
+    spy.mockRestore();
+    store().set(`/${NAME}/${LIB}`, "ada 3");
+    await reconcile();
+
+    expect(here()).toBe("ada 3");
+    expect((await readAside(TUT)).copies).toEqual({});
+  });
+
+  it("never takes the second account's files for the first's, when both returns fail", async () => {
+    await bobStartedOver();
+    signIn("ada");
+    const spy = refuseTheEnd();
+    await reconcile();
+    spy.mockRestore();
+    signIn("bob");
+    vi.mocked(PgExplorer.replaceWorkspaceFiles).mockImplementationOnce(
+      async (name) => {
+        store().set(`/${name}/${LIB}`, "bob 1");
+        throw new Error("Quota");
+      }
+    );
+    await reconcile();
+    await reconcile();
+
+    expect(here()).toBe("bob 1");
+    expect((await readAside(TUT)).copies.ada.files[LIB]).toBe("ada 2");
+  });
+
+  it("tells what keeps the workspace in memory before reading it, and again when it failed", async () => {
+    await bobStartedOver();
+    signIn("ada");
+    vi.spyOn(PgExplorer, "currentWorkspaceName", "get").mockReturnValue(NAME);
+    vi.mocked(PgExplorer.replaceWorkspaceFiles).mockRejectedValueOnce(
+      new Error("Quota")
+    );
+    const settle = vi.fn();
+    const { dispose } = onHandOver({
+      // A save still under way when bob signed out
+      leave: () => {
+        store().set(`/${NAME}/${LIB}`, "bob 2");
+      },
+      settle,
+    });
+    await reconcile();
+    dispose();
+
+    expect((await readAside(TUT)).copies.bob.files[LIB]).toBe("bob 2");
+    expect(settle).toHaveBeenCalledWith(NAME);
+  });
+
   it("client-v2-account: The first account comes back", async () => {
     await bobStartedOver();
     signIn("ada");
@@ -679,19 +750,7 @@ describe("giving the copy back", () => {
 
     it("keeps what the first account types after a return whose end was not recorded", async () => {
       await signInAda();
-      const original = PgFs.writeFile.bind(PgFs);
-      const spy = vi
-        .spyOn(PgFs, "writeFile")
-        .mockImplementation(async (...args) => {
-          // The last write of the return: ada's copy leaves the record
-          if (
-            args[0].startsWith(RECORD) &&
-            String(args[1]).includes('"occupant":"ada"')
-          ) {
-            throw new Error("Quota");
-          }
-          return original(...args);
-        });
+      const spy = refuseTheEnd();
       await reconcile();
       expect(here()).toBe(ADA);
       spy.mockRestore();

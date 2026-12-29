@@ -801,6 +801,21 @@ describe("PgConversation", () => {
     expect(file).toEqual({ [STORAGE_KEY]: theirs });
   });
 
+  it("loads the lesson again when another account's files did not arrive", async () => {
+    open(NAME);
+    await settle();
+    const saved = freshProgress();
+    saved.startedAt = 5;
+    file = { [STORAGE_KEY]: saved };
+    exists = true;
+    await tellHandOver("leave", NAME);
+    expect(PgConversation.state.context).toBeNull();
+    await tellHandOver("settle", NAME);
+
+    expect(PgConversation.state.context?.definition.name).toBe(NAME);
+    expect(PgConversation.state.engine.progress.startedAt).toBe(5);
+  });
+
   it("a reload whose read an act overtook keeps the act, not the older save", async () => {
     let release: (r: RunResult) => void = () => {};
     const runner: Runner = {
