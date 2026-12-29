@@ -45,11 +45,11 @@ export interface AsideRecord {
    */
   occupant?: string;
   /**
-   * The workspace is being replaced by one of `copies`, and what it held is
-   * there too. Until that is done its files are nobody's, and any of them
-   * that `copies` does not have was written since.
+   * The account whose copy, one of `copies`, is replacing the workspace. What
+   * the workspace held is there too. Until that is done its files are
+   * nobody's, and any of them that `copies` does not have was written since.
    */
-  rewriting?: boolean;
+  rewriting?: string;
 }
 
 /**
@@ -79,7 +79,7 @@ const isRecord = (value: unknown): value is AsideRecord =>
       Object.values(copy.files).every((text) => typeof text === "string")
   ) &&
   ["string", "undefined"].includes(typeof value.occupant) &&
-  ["boolean", "undefined"].includes(typeof value.rewriting);
+  ["string", "undefined"].includes(typeof value.rewriting);
 
 /** @returns the parsed record, `undefined` for text that is not one */
 const parse = (raw: string): AsideRecord | undefined => {

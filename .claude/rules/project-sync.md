@@ -278,7 +278,8 @@ when a session reads a file matching the `paths` in the frontmatter.
   `kp` into an account copy whose `kp` is null or absent. The mark keeps the
   _server's_ hash, so the keypair reads as a local change and the next push
   uploads it. If both sides have a `kp`, the account's still wins.
-- **A session that ended keeps its marks, and nothing else.** A session read that
+- **A session that ended keeps its marks, and nothing else.** (One is dropped:
+  for a deleted workspace that held another account's copy.) A session read that
   finds nobody, with no accepted sign-out, sets `PgSession.expiredUser`. `PgSyncMark`
   falls back to that id, so `markDirty` still flags an edit made meanwhile: without
   the flag, reconcile's cheap path skips the project on the next sign-in and the edit
@@ -372,16 +373,17 @@ when a session reads a file matching the `paths` in the frontmatter.
 - **The record says whose files the workspace holds, before they move.** Both
   accounts can have a mark for the id, so a mark cannot say it. `occupant` is
   written with the copy, by `occupy` when a workspace is made, and dropped by
-  `vacate` once it is gone. `rewriting` is written before a copy goes back in:
+  `vacate` once it is gone. `rewriting`, the account it goes to, is
+  written before a copy goes back in:
   until it is dropped the files are nobody's, and what `copies` lacks was
   written since and is kept. Drop either one early and a tab that closes there
   leaves one account's files looking like the other's work (`isForeignTo`).
   Every path that uploads, adopts or deletes by a mark skips such a project.
 - **A deleted workspace that held another account's copy takes the signed-in
-  account's mark with it** (`settleGoneWorkspace`), before the record forgets
-  whose it was, unless that account's own copy waits aside and needs the mark
-  when it returns. A mark left behind reads as this account's project deleted
-  here.
+  account's mark with it** (`settleGoneWorkspace`), or that of the account whose
+  session ended (`markUserId`), before the record forgets whose it was. Not when
+  that account's own copy waits aside and needs the mark when it returns. A mark
+  left behind reads as this account's project deleted here.
 - **A return changes what memory holds, not only the files.** The editor shows
   the returning copy before the store has it, and the old files again when the
   store refuses, so typing always goes to the account whose text is on screen

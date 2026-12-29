@@ -506,7 +506,10 @@ const giveBackWith =
       await tellHandOver("leave", local);
       await giveBack(projectId);
     } finally {
-      await tellHandOver("settle", local);
+      // Reported here: thrown, it would hide why the copy did not come back
+      await tellHandOver("settle", local).catch((e: unknown) =>
+        report(`settle ${projectId} after a hand-over`, e)
+      );
     }
   };
 
@@ -531,7 +534,7 @@ const replaceWith =
 
     // Before the first write to the workspace, so that a pass that dies during
     // it is known by the next one, which would take the files for work
-    await updateAsideWith((record) => ({ ...record, rewriting: true }))(
+    await updateAsideWith((record) => ({ ...record, rewriting: userId }))(
       projectId
     );
     if (local) {

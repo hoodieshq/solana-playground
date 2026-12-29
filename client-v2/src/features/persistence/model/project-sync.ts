@@ -1229,9 +1229,6 @@ export class PgProjectSync {
         const owner = PgSession.get()?.id;
         const kept = await keepTypedWith(before)(projectId, local);
         const shown = PgProjectSync._showWith(files)(local);
-        // An earlier return's account is not whose files a cut-short rewrite
-        // leaves; what that entry protected is in the record by now
-        forgetReturn(projectId);
         try {
           await PgExplorer.replaceWorkspaceFiles(local, files);
         } catch (e) {
@@ -2109,7 +2106,7 @@ export class PgProjectSync {
 
   /**
    * Whether the project rows go on reading marks with nobody signed in: a
-   * session that ended keeps its account's (`currentUserId` in `sync-mark`).
+   * session that ended keeps its account's (`markUserId` in `sync-mark`).
    * Apart from `isAvailable`, because reconcile asks that, and must not run.
    */
   static async hasExpiredMarks() {

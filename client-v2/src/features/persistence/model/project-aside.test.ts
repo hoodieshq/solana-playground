@@ -443,7 +443,7 @@ describe("giving the copy back", () => {
     expect((await readAside(TUT)).copies).toEqual({});
   });
 
-  it("never takes the second account's files for the first's, when both returns fail", async () => {
+  it("keeps the second account's files out of the first's copy when both returns fail", async () => {
     await bobStartedOver();
     signIn("ada");
     const spy = refuseTheEnd();
@@ -461,6 +461,22 @@ describe("giving the copy back", () => {
 
     expect(here()).toBe("bob 1");
     expect((await readAside(TUT)).copies.ada.files[LIB]).toBe("ada 2");
+  });
+
+  it("keeps the work done between a return that was not recorded and one that failed", async () => {
+    await bobStartedOver();
+    signIn("ada");
+    const spy = refuseTheEnd();
+    await reconcile();
+    spy.mockRestore();
+    vi.mocked(PgExplorer.replaceWorkspaceFiles).mockRejectedValueOnce(
+      new Error("Quota")
+    );
+    await reconcile();
+    store().set(`/${NAME}/${LIB}`, "ada 3");
+    await reconcile();
+
+    expect(here()).toBe("ada 3");
   });
 
   it("tells what keeps the workspace in memory before reading it, and again when it failed", async () => {
@@ -774,7 +790,7 @@ describe("giving the copy back", () => {
         JSON.stringify({
           copies: { ada: waiting.ada, bob: bobs },
           occupant: "bob",
-          rewriting: true,
+          rewriting: "ada",
         })
       );
       workspace(ADA);

@@ -27,7 +27,7 @@ import { markUserId, PgSyncMark } from "./sync-mark";
  * another's account on its next sign-in. A tutorial started signed out goes to
  * that only account too, as it does when the account signs in on it.
  */
-const ownerWith =
+const findOwnerFor =
   (userId: string) =>
   async (projectId: string, hashes: FileHashes): Promise<string> => {
     const owners = [
@@ -110,22 +110,27 @@ export const addToCopyFor =
  */
 const keepReturned = async (projectId: string, name: string) => {
   const userId = returned.get(projectId);
-  // Another tab may have finished the return, and the files moved on since
-  if (!userId || !(await readAside(projectId)).rewriting) return;
+  if (!userId) return;
+  // Finished in another tab, or the files are on their way to another account
+  if ((await readAside(projectId)).rewriting !== userId) {
+    forgetReturn(projectId);
+    return;
+  }
   // Added, not replaced: a file deleted since comes back, but none is lost to a
   // workspace another tab left half written
   await addToCopyFor(userId)(projectId, (await readCopyOf(name)).files);
 };
 
 /** The owner to file a workspace's copy under, as `userId` sets it aside */
-const ownerToFileWith =
+const pickOwnerFor =
   (userId: string) =>
   ({ copies, occupant, rewriting }: AsideRecord) =>
   async (projectId: string, copy: AsideCopy): Promise<string> => {
     // Written into a workspace half one account's and half another's
     if (rewriting || occupant === userId) return unknownOwner();
     const owner =
-      occupant ?? (await ownerWith(userId)(projectId, await hashFiles(copy)));
+      occupant ??
+      (await findOwnerFor(userId)(projectId, await hashFiles(copy)));
     // A copy already kept for that account is never written over
     return owner in copies ? unknownOwner() : owner;
   };
@@ -164,7 +169,7 @@ export const setAsideFor =
     }
     if (!Object.keys(copy.files).length) return undefined;
 
-    const owner = await ownerToFileWith(userId)(record)(projectId, copy);
+    const owner = await pickOwnerFor(userId)(record)(projectId, copy);
     reportIfNobodys(owner, projectId);
     await updateAsideWith((current) => ({
       ...current,
